@@ -1,0 +1,6 @@
+{
+  "name": "PixelBind",
+  "description": "Your Aesthetic Space for Soul, Habits, & Pixels — Digital Bullet Journal, Interactive Visual Analytics, Scrapbook Canvas & Gamified Habit Hub.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

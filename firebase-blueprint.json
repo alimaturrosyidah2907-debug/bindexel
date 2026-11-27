@@ -1,0 +1,354 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Bindexel user account, spiritual mode, self-discovery profile, gamification state, and theme preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["user", "owner"] },
+        "isPremium": { "type": "boolean" },
+        "firstTopupUsed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "fullName": { "type": "string", "maxLength": 80 },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "mbtiType": { "type": "string", "maxLength": 8 },
+        "loveLanguage": { "type": "array" },
+        "coreValues": { "type": "array" },
+        "energyLevel": { "type": "number" },
+        "energyNote": { "type": "string", "maxLength": 280 },
+        "religionMode": { "type": "string", "enum": ["islam", "kristen", "katolik", "hindu", "buddha", "konghucu", "universal"] },
+        "streakCount": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "sparkCoins": { "type": "number" },
+        "weeklyXP": { "type": "number" },
+        "leagueTier": { "type": "string", "enum": ["bronze", "silver", "gold", "emerald", "sapphire", "pearl", "obsidian"] },
+        "streakShields": { "type": "number" },
+        "phoenixFeathers": { "type": "number" },
+        "lastActiveDate": { "type": "string", "maxLength": 20 },
+        "lastRewardDate": { "type": "string", "maxLength": 20 },
+        "hideFromLeague": { "type": "boolean" },
+        "twinFlameCode": { "type": "string", "maxLength": 24 },
+        "partnerCode": { "type": "string", "maxLength": 24 },
+        "themePreset": { "type": "string", "maxLength": 32 },
+        "customHex": { "type": "string", "maxLength": 16 },
+        "darkMode": { "type": "boolean" },
+        "trackerPalette": { "type": "string", "maxLength": 32 },
+        "secretPinHash": { "type": "string", "maxLength": 128 },
+        "customAppIcon": { "type": "string", "maxLength": 32 },
+        "blocked": { "type": "boolean" }
+      },
+      "required": ["uid", "email", "role", "isPremium", "firstTopupUsed", "createdAt", "nickname", "religionMode", "streakCount", "longestStreak", "sparkCoins", "weeklyXP", "leagueTier"]
+    },
+    "JournalPage": {
+      "title": "JournalPage",
+      "description": "Interactive scrapbook and journal page with Konva canvas JSON and optional AES-GCM encryption.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "template": { "type": "string", "enum": ["curhat", "gratitude", "todo", "weekly", "blank"] },
+        "paperTexture": { "type": "string", "enum": ["dotted", "grid", "lined", "plain"] },
+        "fontFamily": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 20 },
+        "contentText": { "type": "string", "maxLength": 15000 },
+        "hashtags": { "type": "array" },
+        "konvaJson": { "type": "string", "maxLength": 250000 },
+        "isSecretLocked": { "type": "boolean" },
+        "encryptedContent": { "type": "string", "maxLength": 30000 },
+        "timeCapsuleUnlockDate": { "type": "string", "maxLength": 20 },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "template", "paperTexture", "date", "createdAt", "updatedAt"]
+    },
+    "TrackerLog": {
+      "title": "TrackerLog",
+      "description": "Daily multi-tracker entry keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "mood": { "type": "number" },
+        "workout": { "type": "string", "maxLength": 24 },
+        "workoutNote": { "type": "string", "maxLength": 200 },
+        "selfCare": { "type": "string", "maxLength": 24 },
+        "anxiety": { "type": "string", "maxLength": 24 },
+        "anxietyNote": { "type": "string", "maxLength": 200 },
+        "sleepStart": { "type": "string", "maxLength": 10 },
+        "sleepEnd": { "type": "string", "maxLength": 10 },
+        "sleepHours": { "type": "number" },
+        "steps": { "type": "number" },
+        "affirmation": { "type": "string", "maxLength": 240 },
+        "veggieServes": { "type": "number" },
+        "uzurMode": { "type": "boolean" },
+        "spiritualCompleted": { "type": "array" },
+        "tilawahPages": { "type": "number" },
+        "tilawahSurah": { "type": "string", "maxLength": 80 },
+        "tilawahAyah": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "date", "updatedAt"]
+    },
+    "HabitCalendar": {
+      "title": "HabitCalendar",
+      "description": "Custom 1-31 monthly habit mini-calendar.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "habitName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "iconEmoji": { "type": "string", "maxLength": 12 },
+        "targetDaysPerMonth": { "type": "number" },
+        "completedDates": { "type": "array" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "habitName", "targetDaysPerMonth", "completedDates", "createdAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Teal-cyan savings grid target with manual or auto-generated nominal boxes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "goalName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetAmount": { "type": "number" },
+        "mode": { "type": "string", "enum": ["manual", "auto"] },
+        "durationDays": { "type": "number" },
+        "boxes": { "type": "array" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "goalName", "targetAmount", "mode", "boxes", "createdAt"]
+    },
+    "DreamItem": {
+      "title": "DreamItem",
+      "description": "Dream board vision card with milestones and answered-prayer gallery flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dreamTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Karir", "Pendidikan", "Finansial", "Spiritual", "Personal"] },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "coverImage": { "type": "string", "maxLength": 220000 },
+        "milestones": { "type": "array" },
+        "isAnswered": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dreamTitle", "category", "milestones", "isAnswered", "createdAt"]
+    },
+    "StudyGoal": {
+      "title": "StudyGoal",
+      "description": "Study and career checklist goal paired with Pomodoro timer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topicName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 40 },
+        "targetMinutes": { "type": "number" },
+        "completedMinutes": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "topicName", "targetMinutes", "completedMinutes", "completed", "createdAt"]
+    },
+    "CustomRitual": {
+      "title": "CustomRitual",
+      "description": "Custom spiritual ritual or prayer wall entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["ritual", "prayer"] },
+        "iconEmoji": { "type": "string", "maxLength": 12 },
+        "frequency": { "type": "string", "maxLength": 40 },
+        "completedDates": { "type": "array" },
+        "answered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "kind", "createdAt"]
+    },
+    "InboxMessage": {
+      "title": "InboxMessage",
+      "description": "In-app notification and digital payment receipt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 600 },
+        "type": { "type": "string", "enum": ["receipt", "milestone", "league", "system"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "body", "type", "read", "createdAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Connected calendar event or reminder linked to Bindexel modules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 10 },
+        "note": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "enum": ["reminder", "habit", "study", "spiritual", "dream", "savings"] },
+        "linkedModule": { "type": "string", "maxLength": 32 },
+        "linkedItemId": { "type": "string", "maxLength": 128 },
+        "linkedLabel": { "type": "string", "maxLength": 120 },
+        "completed": { "type": "boolean" },
+        "reminderMinutesBefore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "date", "category", "completed", "createdAt"]
+    },
+    "AlarmItem": {
+      "title": "AlarmItem",
+      "description": "Scheduled recurring or one-time alarm connected to a Bindexel module.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "time": { "type": "string", "maxLength": 10 },
+        "daysOfWeek": { "type": "array" },
+        "date": { "type": "string", "maxLength": 20 },
+        "enabled": { "type": "boolean" },
+        "soundType": { "type": "string", "enum": ["chime", "bell", "digital"] },
+        "linkedModule": { "type": "string", "maxLength": 32 },
+        "linkedItemId": { "type": "string", "maxLength": 128 },
+        "linkedLabel": { "type": "string", "maxLength": 120 },
+        "lastTriggeredKey": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "time", "daysOfWeek", "enabled", "soundType", "linkedModule", "createdAt"]
+    },
+    "PaymentClaim": {
+      "title": "PaymentClaim",
+      "description": "User payment claim for Premium upgrade or Spark Coins top-up.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "claimType": { "type": "string", "enum": ["premium", "topup"] },
+        "packageId": { "type": "string", "maxLength": 40 },
+        "amountRp": { "type": "number" },
+        "coinsAmount": { "type": "number" },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "transferTime": { "type": "string", "maxLength": 40 },
+        "proofNote": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "userEmail", "claimType", "packageId", "amountRp", "senderName", "status", "createdAt"]
+    },
+    "LeagueBoard": {
+      "title": "LeagueBoard",
+      "description": "Compact weekly leaderboard group document for Pixel Leagues.",
+      "type": "object",
+      "properties": {
+        "leagueTier": { "type": "string", "enum": ["bronze", "silver", "gold", "emerald", "sapphire", "pearl", "obsidian"] },
+        "weekId": { "type": "string", "maxLength": 24 },
+        "entries": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leagueTier", "weekId", "entries", "updatedAt"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Remote admin-controlled QRIS, WhatsApp contact, pricing, and maintenance banner.",
+      "type": "object",
+      "properties": {
+        "qrisImageUrl": { "type": "string", "maxLength": 2000 },
+        "whatsappAdmin": { "type": "string", "maxLength": 32 },
+        "premiumPriceRp": { "type": "number" },
+        "globalAnnouncement": { "type": "string", "maxLength": 280 },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["whatsappAdmin", "maintenanceMode", "updatedAt"]
+    },
+    "AdminTransaction": {
+      "title": "AdminTransaction",
+      "description": "Owner ledger of approved Premium and Top-Up claims.",
+      "type": "object",
+      "properties": {
+        "claimId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "claimType": { "type": "string", "enum": ["premium", "topup"] },
+        "amountRp": { "type": "number" },
+        "approvedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimId", "uid", "userEmail", "claimType", "amountRp", "approvedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user document containing profile, trial timestamp, gamification state, and preferences."
+    },
+    "/users/{uid}/journalPages/{pageId}": {
+      "schema": { "$ref": "#/entities/JournalPage" },
+      "description": "User scrapbook and journal pages."
+    },
+    "/users/{uid}/trackerLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/TrackerLog" },
+      "description": "Daily tracker entries keyed by date."
+    },
+    "/users/{uid}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitCalendar" },
+      "description": "User custom habit mini-calendars."
+    },
+    "/users/{uid}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User savings goals and grid boxes."
+    },
+    "/users/{uid}/dreams/{dreamId}": {
+      "schema": { "$ref": "#/entities/DreamItem" },
+      "description": "User dream board items."
+    },
+    "/users/{uid}/studyGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/StudyGoal" },
+      "description": "User study and career goals."
+    },
+    "/users/{uid}/customRituals/{ritualId}": {
+      "schema": { "$ref": "#/entities/CustomRitual" },
+      "description": "User custom spiritual rituals and prayer wall items."
+    },
+    "/users/{uid}/inbox/{msgId}": {
+      "schema": { "$ref": "#/entities/InboxMessage" },
+      "description": "User notifications and digital receipts."
+    },
+    "/users/{uid}/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Connected calendar reminders and scheduled events."
+    },
+    "/users/{uid}/alarms/{alarmId}": {
+      "schema": { "$ref": "#/entities/AlarmItem" },
+      "description": "Scheduled alarms connected across user modules."
+    },
+    "/paymentClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/PaymentClaim" },
+      "description": "Payment claims queue reviewed by the Owner."
+    },
+    "/leaderboards/{leagueWeekId}": {
+      "schema": { "$ref": "#/entities/LeagueBoard" },
+      "description": "Publicly readable (signed-in) compact weekly leaderboard snapshots containing nickname, streak, and XP only."
+    },
+    "/system_config/{docId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Publicly readable remote app settings writable only by Owner."
+    },
+    "/admin_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/AdminTransaction" },
+      "description": "Owner-only financial transaction ledger."
+    }
+  }
+}

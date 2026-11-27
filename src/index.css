@@ -1,0 +1,95 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #eff6ff;
+  --accent: #38bdf8;
+  --bg-surface: #f5f8fd;
+  --bg-card: #ffffff;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Playfair Display', Georgia, serif;
+  --font-hand-caveat: 'Caveat', cursive;
+  --font-hand-patrick: 'Patrick Hand', cursive;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+.dark {
+  --bg-surface: #090e1a;
+  --bg-card: #11192b;
+  --border-subtle: rgba(248, 250, 252, 0.1);
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --primary-soft: color-mix(in srgb, var(--primary) 20%, #11192b);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(circle at 12% -5%, color-mix(in srgb, var(--primary) 9%, transparent) 0%, transparent 42%),
+    radial-gradient(circle at 92% 8%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 36%);
+  background-attachment: fixed;
+  color: var(--text-main);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-caveat {
+  font-family: var(--font-hand-caveat);
+}
+
+.font-patrick {
+  font-family: var(--font-hand-patrick);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-blur-target {
+  transition: filter 160ms ease;
+}
+
+.boss-blurred .boss-blur-target {
+  filter: blur(8px);
+  user-select: none;
+}
+
+/* Paper textures for Scrapbook & Journal */
+.paper-dotted {
+  background-image: radial-gradient(rgba(37, 99, 235, 0.22) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.paper-grid {
+  background-image:
+    linear-gradient(to right, rgba(37, 99, 235, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.1) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.paper-lined {
+  background-image: linear-gradient(to bottom, transparent 27px, rgba(37, 99, 235, 0.14) 28px);
+  background-size: 100% 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

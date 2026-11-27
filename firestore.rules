@@ -1,0 +1,489 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Reusable Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdminOwner() {
+      return isVerified() && request.auth.token.email == 'alimaturrosyidah2907@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Connection check doc
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+    }
+
+    // Validation Helpers
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'role', 'isPremium', 'firstTopupUsed',
+        'createdAt', 'nickname', 'religionMode', 'streakCount',
+        'longestStreak', 'sparkCoins', 'weeklyXP', 'leagueTier'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'role', 'isPremium', 'firstTopupUsed',
+        'createdAt', 'updatedAt', 'nickname', 'fullName', 'birthDate',
+        'mbtiType', 'loveLanguage', 'coreValues', 'energyLevel', 'energyNote',
+        'religionMode', 'streakCount', 'longestStreak', 'sparkCoins', 'weeklyXP',
+        'leagueTier', 'streakShields', 'phoenixFeathers', 'lastActiveDate',
+        'lastRewardDate', 'hideFromLeague', 'twinFlameCode', 'partnerCode',
+        'themePreset', 'customHex', 'darkMode', 'trackerPalette',
+        'secretPinHash', 'customAppIcon', 'blocked'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.email is string && data.email.size() <= 200
+      && data.role in ['user', 'owner']
+      && data.isPremium is bool
+      && data.firstTopupUsed is bool
+      && data.createdAt is timestamp
+      && (!('updatedAt' in data) || data.updatedAt is timestamp)
+      && data.nickname is string && data.nickname.size() >= 3 && data.nickname.size() <= 20
+      && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 80))
+      && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20))
+      && (!('mbtiType' in data) || (data.mbtiType is string && data.mbtiType.size() <= 8))
+      && (!('loveLanguage' in data) || (data.loveLanguage is list && data.loveLanguage.size() <= 5))
+      && (!('coreValues' in data) || (data.coreValues is list && data.coreValues.size() <= 5))
+      && (!('energyLevel' in data) || (data.energyLevel is number && data.energyLevel >= 0 && data.energyLevel <= 100))
+      && (!('energyNote' in data) || (data.energyNote is string && data.energyNote.size() <= 280))
+      && data.religionMode in ['islam', 'kristen', 'katolik', 'hindu', 'buddha', 'konghucu', 'universal']
+      && data.streakCount is number && data.streakCount >= 0 && data.streakCount <= 10000
+      && data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 10000
+      && data.sparkCoins is number && data.sparkCoins >= 0 && data.sparkCoins <= 1000000
+      && data.weeklyXP is number && data.weeklyXP >= 0 && data.weeklyXP <= 100000
+      && data.leagueTier in ['bronze', 'silver', 'gold', 'emerald', 'sapphire', 'pearl', 'obsidian']
+      && (!('streakShields' in data) || (data.streakShields is number && data.streakShields >= 0 && data.streakShields <= 10))
+      && (!('phoenixFeathers' in data) || (data.phoenixFeathers is number && data.phoenixFeathers >= 0 && data.phoenixFeathers <= 10))
+      && (!('lastActiveDate' in data) || (data.lastActiveDate is string && data.lastActiveDate.size() <= 20))
+      && (!('lastRewardDate' in data) || (data.lastRewardDate is string && data.lastRewardDate.size() <= 20))
+      && (!('hideFromLeague' in data) || data.hideFromLeague is bool)
+      && (!('twinFlameCode' in data) || (data.twinFlameCode is string && data.twinFlameCode.size() <= 24))
+      && (!('partnerCode' in data) || (data.partnerCode is string && data.partnerCode.size() <= 24))
+      && (!('themePreset' in data) || (data.themePreset is string && data.themePreset.size() <= 32))
+      && (!('customHex' in data) || (data.customHex is string && data.customHex.size() <= 16))
+      && (!('darkMode' in data) || data.darkMode is bool)
+      && (!('trackerPalette' in data) || (data.trackerPalette is string && data.trackerPalette.size() <= 32))
+      && (!('secretPinHash' in data) || (data.secretPinHash is string && data.secretPinHash.size() <= 128))
+      && (!('customAppIcon' in data) || (data.customAppIcon is string && data.customAppIcon.size() <= 32))
+      && (!('blocked' in data) || data.blocked is bool);
+    }
+
+    function isValidJournalPage(data, uid) {
+      return data.keys().hasAll(['uid', 'title', 'template', 'paperTexture', 'date', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'uid', 'title', 'template', 'paperTexture', 'fontFamily', 'date',
+        'contentText', 'hashtags', 'konvaJson', 'isSecretLocked',
+        'encryptedContent', 'timeCapsuleUnlockDate', 'deletedAt', 'createdAt', 'updatedAt'
+      ])
+      && data.uid == uid
+      && data.title is string && data.title.size() <= 140
+      && data.template in ['curhat', 'gratitude', 'todo', 'weekly', 'blank']
+      && data.paperTexture in ['dotted', 'grid', 'lined', 'plain']
+      && (!('fontFamily' in data) || (data.fontFamily is string && data.fontFamily.size() <= 40))
+      && data.date is string && data.date.size() <= 20
+      && (!('contentText' in data) || (data.contentText is string && data.contentText.size() <= 15000))
+      && (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 20))
+      && (!('konvaJson' in data) || (data.konvaJson is string && data.konvaJson.size() <= 250000))
+      && (!('isSecretLocked' in data) || data.isSecretLocked is bool)
+      && (!('encryptedContent' in data) || (data.encryptedContent is string && data.encryptedContent.size() <= 30000))
+      && (!('timeCapsuleUnlockDate' in data) || (data.timeCapsuleUnlockDate is string && data.timeCapsuleUnlockDate.size() <= 20))
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackerLog(data, uid) {
+      return data.keys().hasAll(['uid', 'date', 'updatedAt'])
+      && data.keys().hasOnly([
+        'uid', 'date', 'mood', 'workout', 'workoutNote', 'selfCare',
+        'anxiety', 'anxietyNote', 'sleepStart', 'sleepEnd', 'sleepHours',
+        'steps', 'affirmation', 'veggieServes', 'uzurMode',
+        'spiritualCompleted', 'tilawahPages', 'tilawahSurah', 'tilawahAyah', 'updatedAt'
+      ])
+      && data.uid == uid
+      && data.date is string && data.date.size() <= 20
+      && (!('mood' in data) || (data.mood is number && data.mood >= 0 && data.mood <= 5))
+      && (!('workout' in data) || (data.workout is string && data.workout.size() <= 24))
+      && (!('workoutNote' in data) || (data.workoutNote is string && data.workoutNote.size() <= 200))
+      && (!('selfCare' in data) || (data.selfCare is string && data.selfCare.size() <= 24))
+      && (!('anxiety' in data) || (data.anxiety is string && data.anxiety.size() <= 24))
+      && (!('anxietyNote' in data) || (data.anxietyNote is string && data.anxietyNote.size() <= 200))
+      && (!('sleepStart' in data) || (data.sleepStart is string && data.sleepStart.size() <= 10))
+      && (!('sleepEnd' in data) || (data.sleepEnd is string && data.sleepEnd.size() <= 10))
+      && (!('sleepHours' in data) || (data.sleepHours is number && data.sleepHours >= 0 && data.sleepHours <= 24))
+      && (!('steps' in data) || (data.steps is number && data.steps >= 0 && data.steps <= 100000))
+      && (!('affirmation' in data) || (data.affirmation is string && data.affirmation.size() <= 240))
+      && (!('veggieServes' in data) || (data.veggieServes is number && data.veggieServes >= 0 && data.veggieServes <= 20))
+      && (!('uzurMode' in data) || data.uzurMode is bool)
+      && (!('spiritualCompleted' in data) || (data.spiritualCompleted is list && data.spiritualCompleted.size() <= 30))
+      && (!('tilawahPages' in data) || (data.tilawahPages is number && data.tilawahPages >= 0 && data.tilawahPages <= 700))
+      && (!('tilawahSurah' in data) || (data.tilawahSurah is string && data.tilawahSurah.size() <= 80))
+      && (!('tilawahAyah' in data) || (data.tilawahAyah is number && data.tilawahAyah >= 0 && data.tilawahAyah <= 400))
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidHabit(data, uid) {
+      return data.keys().hasAll(['uid', 'habitName', 'targetDaysPerMonth', 'completedDates', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'habitName', 'iconEmoji', 'targetDaysPerMonth', 'completedDates', 'deletedAt', 'createdAt'])
+      && data.uid == uid
+      && data.habitName is string && data.habitName.size() >= 1 && data.habitName.size() <= 60
+      && (!('iconEmoji' in data) || (data.iconEmoji is string && data.iconEmoji.size() <= 12))
+      && data.targetDaysPerMonth is number && data.targetDaysPerMonth >= 1 && data.targetDaysPerMonth <= 31
+      && data.completedDates is list && data.completedDates.size() <= 400
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidSavingsGoal(data, uid) {
+      return data.keys().hasAll(['uid', 'goalName', 'targetAmount', 'mode', 'boxes', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'goalName', 'targetAmount', 'mode', 'durationDays', 'boxes', 'deletedAt', 'createdAt'])
+      && data.uid == uid
+      && data.goalName is string && data.goalName.size() >= 1 && data.goalName.size() <= 80
+      && data.targetAmount is number && data.targetAmount >= 1000 && data.targetAmount <= 1000000000
+      && data.mode in ['manual', 'auto']
+      && (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 366))
+      && data.boxes is list && data.boxes.size() <= 366
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidDream(data, uid) {
+      return data.keys().hasAll(['uid', 'dreamTitle', 'category', 'milestones', 'isAnswered', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'dreamTitle', 'category', 'targetDate', 'coverImage', 'milestones', 'isAnswered', 'deletedAt', 'createdAt'])
+      && data.uid == uid
+      && data.dreamTitle is string && data.dreamTitle.size() >= 1 && data.dreamTitle.size() <= 100
+      && data.category in ['Karir', 'Pendidikan', 'Finansial', 'Spiritual', 'Personal']
+      && (!('targetDate' in data) || (data.targetDate is string && data.targetDate.size() <= 20))
+      && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 220000))
+      && data.milestones is list && data.milestones.size() <= 30
+      && data.isAnswered is bool
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidStudyGoal(data, uid) {
+      return data.keys().hasAll(['uid', 'topicName', 'targetMinutes', 'completedMinutes', 'completed', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'topicName', 'category', 'targetMinutes', 'completedMinutes', 'completed', 'deletedAt', 'createdAt'])
+      && data.uid == uid
+      && data.topicName is string && data.topicName.size() >= 1 && data.topicName.size() <= 100
+      && (!('category' in data) || (data.category is string && data.category.size() <= 40))
+      && data.targetMinutes is number && data.targetMinutes >= 5 && data.targetMinutes <= 10000
+      && data.completedMinutes is number && data.completedMinutes >= 0 && data.completedMinutes <= 10000
+      && data.completed is bool
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidCustomRitual(data, uid) {
+      return data.keys().hasAll(['uid', 'title', 'kind', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'title', 'kind', 'iconEmoji', 'frequency', 'completedDates', 'answered', 'createdAt'])
+      && data.uid == uid
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+      && data.kind in ['ritual', 'prayer']
+      && (!('iconEmoji' in data) || (data.iconEmoji is string && data.iconEmoji.size() <= 12))
+      && (!('frequency' in data) || (data.frequency is string && data.frequency.size() <= 40))
+      && (!('completedDates' in data) || (data.completedDates is list && data.completedDates.size() <= 400))
+      && (!('answered' in data) || data.answered is bool)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidInboxMessage(data, uid) {
+      return data.keys().hasAll(['uid', 'title', 'body', 'type', 'read', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'title', 'body', 'type', 'read', 'createdAt'])
+      && data.uid == uid
+      && data.title is string && data.title.size() <= 120
+      && data.body is string && data.body.size() <= 600
+      && data.type in ['receipt', 'milestone', 'league', 'system']
+      && data.read is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data, uid) {
+      return data.keys().hasAll(['uid', 'title', 'date', 'category', 'completed', 'createdAt'])
+      && data.keys().hasOnly([
+        'uid', 'title', 'date', 'time', 'note', 'category',
+        'linkedModule', 'linkedItemId', 'linkedLabel',
+        'completed', 'reminderMinutesBefore', 'createdAt'
+      ])
+      && data.uid == uid
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+      && (!('time' in data) || (data.time is string && data.time.size() <= 10))
+      && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+      && data.category in ['reminder', 'habit', 'study', 'spiritual', 'dream', 'savings']
+      && (!('linkedModule' in data) || (data.linkedModule is string && data.linkedModule.size() <= 32))
+      && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 128))
+      && (!('linkedLabel' in data) || (data.linkedLabel is string && data.linkedLabel.size() <= 120))
+      && data.completed is bool
+      && (!('reminderMinutesBefore' in data) || (data.reminderMinutesBefore is number && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 1440))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidAlarm(data, uid) {
+      return data.keys().hasAll(['uid', 'label', 'time', 'daysOfWeek', 'enabled', 'soundType', 'linkedModule', 'createdAt'])
+      && data.keys().hasOnly([
+        'uid', 'label', 'time', 'daysOfWeek', 'date', 'enabled',
+        'soundType', 'linkedModule', 'linkedItemId', 'linkedLabel',
+        'lastTriggeredKey', 'createdAt'
+      ])
+      && data.uid == uid
+      && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+      && data.time is string && data.time.size() >= 1 && data.time.size() <= 10
+      && data.daysOfWeek is list && data.daysOfWeek.size() <= 7
+      && (data.daysOfWeek.size() == 0 || data.daysOfWeek[0] is number)
+      && (!('date' in data) || (data.date is string && data.date.size() <= 20))
+      && data.enabled is bool
+      && data.soundType in ['chime', 'bell', 'digital']
+      && data.linkedModule is string && data.linkedModule.size() >= 1 && data.linkedModule.size() <= 32
+      && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 128))
+      && (!('linkedLabel' in data) || (data.linkedLabel is string && data.linkedLabel.size() <= 120))
+      && (!('lastTriggeredKey' in data) || (data.lastTriggeredKey is string && data.lastTriggeredKey.size() <= 30))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentClaim(data) {
+      return data.keys().hasAll(['uid', 'userEmail', 'claimType', 'packageId', 'amountRp', 'senderName', 'status', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'userEmail', 'claimType', 'packageId', 'amountRp', 'coinsAmount', 'senderName', 'transferTime', 'proofNote', 'status', 'createdAt'])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.userEmail is string && data.userEmail.size() <= 200
+      && data.claimType in ['premium', 'topup']
+      && data.packageId is string && data.packageId.size() <= 40
+      && data.amountRp is number && data.amountRp >= 0 && data.amountRp <= 10000000
+      && (!('coinsAmount' in data) || (data.coinsAmount is number && data.coinsAmount >= 0 && data.coinsAmount <= 5000))
+      && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80
+      && (!('transferTime' in data) || (data.transferTime is string && data.transferTime.size() <= 40))
+      && (!('proofNote' in data) || (data.proofNote is string && data.proofNote.size() <= 240))
+      && data.status in ['pending', 'approved', 'rejected']
+      && data.createdAt is timestamp;
+    }
+
+    function isValidLeagueBoard(data) {
+      return data.keys().hasAll(['leagueTier', 'weekId', 'entries', 'updatedAt'])
+      && data.keys().hasOnly(['leagueTier', 'weekId', 'entries', 'updatedAt'])
+      && data.leagueTier in ['bronze', 'silver', 'gold', 'emerald', 'sapphire', 'pearl', 'obsidian']
+      && data.weekId is string && data.weekId.size() <= 24
+      && data.entries is list && data.entries.size() <= 25
+      && (data.entries.size() == 0 || data.entries[0] is map)
+      && data.updatedAt is timestamp;
+    }
+
+    // Users Collection
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdminOwner());
+      allow list: if isAdminOwner();
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && (isAdminOwner() || (
+          incoming().role == 'user'
+          && incoming().isPremium == false
+          && incoming().firstTopupUsed == false
+          && incoming().leagueTier == 'bronze'
+          && incoming().sparkCoins <= 20
+        ));
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming())
+        && (
+          isAdminOwner()
+          || (
+            isOwner(uid)
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().createdAt == existing().createdAt
+            && incoming().role == existing().role
+            && incoming().isPremium == existing().isPremium
+            && incoming().firstTopupUsed == existing().firstTopupUsed
+            && incoming().leagueTier == existing().leagueTier
+            && (!('blocked' in incoming()) || incoming().blocked == existing().blocked)
+            && (
+              incoming().sparkCoins <= existing().sparkCoins
+              || (
+                incoming().sparkCoins <= existing().sparkCoins + 1000
+                && 'lastRewardDate' in incoming()
+                && (!('lastRewardDate' in existing()) || incoming().lastRewardDate != existing().lastRewardDate)
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'updatedAt', 'nickname', 'fullName', 'birthDate', 'mbtiType',
+              'loveLanguage', 'coreValues', 'energyLevel', 'energyNote',
+              'religionMode', 'streakCount', 'longestStreak', 'sparkCoins',
+              'weeklyXP', 'streakShields', 'phoenixFeathers', 'lastActiveDate',
+              'lastRewardDate', 'hideFromLeague', 'twinFlameCode', 'partnerCode',
+              'themePreset', 'customHex', 'darkMode', 'trackerPalette', 'secretPinHash', 'customAppIcon'
+            ])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdminOwner();
+
+      // User Subcollections (Master Gate via UID ownership)
+      match /journalPages/{pageId} {
+        allow get: if isValidId(uid) && isValidId(pageId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(pageId) && isOwner(uid) && isValidJournalPage(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(pageId) && isOwner(uid) && isValidJournalPage(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(pageId) && isOwner(uid);
+      }
+
+      match /trackerLogs/{dateKey} {
+        allow get: if isValidId(uid) && isValidId(dateKey) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(dateKey) && isOwner(uid) && isValidTrackerLog(incoming(), uid) && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(dateKey) && isOwner(uid) && isValidTrackerLog(incoming(), uid) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(dateKey) && isOwner(uid);
+      }
+
+      match /habits/{habitId} {
+        allow get: if isValidId(uid) && isValidId(habitId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(habitId) && isOwner(uid) && isValidHabit(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(habitId) && isOwner(uid) && isValidHabit(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(habitId) && isOwner(uid);
+      }
+
+      match /savingsGoals/{goalId} {
+        allow get: if isValidId(uid) && isValidId(goalId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(goalId) && isOwner(uid) && isValidSavingsGoal(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(goalId) && isOwner(uid) && isValidSavingsGoal(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(goalId) && isOwner(uid);
+      }
+
+      match /dreams/{dreamId} {
+        allow get: if isValidId(uid) && isValidId(dreamId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(dreamId) && isOwner(uid) && isValidDream(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(dreamId) && isOwner(uid) && isValidDream(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(dreamId) && isOwner(uid);
+      }
+
+      match /studyGoals/{goalId} {
+        allow get: if isValidId(uid) && isValidId(goalId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(goalId) && isOwner(uid) && isValidStudyGoal(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(goalId) && isOwner(uid) && isValidStudyGoal(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(goalId) && isOwner(uid);
+      }
+
+      match /customRituals/{ritualId} {
+        allow get: if isValidId(uid) && isValidId(ritualId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(ritualId) && isOwner(uid) && isValidCustomRitual(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(ritualId) && isOwner(uid) && isValidCustomRitual(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(ritualId) && isOwner(uid);
+      }
+
+      match /inbox/{msgId} {
+        allow get: if isValidId(uid) && isValidId(msgId) && (isOwner(uid) || isAdminOwner());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdminOwner());
+        allow create: if isValidId(uid) && isValidId(msgId) && (isOwner(uid) || isAdminOwner()) && isValidInboxMessage(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(msgId) && isOwner(uid) && isValidInboxMessage(incoming(), uid) && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isValidId(uid) && isValidId(msgId) && isOwner(uid);
+      }
+
+      match /calendarEvents/{eventId} {
+        allow get: if isValidId(uid) && isValidId(eventId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(eventId) && isOwner(uid) && isValidCalendarEvent(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(eventId) && isOwner(uid) && isValidCalendarEvent(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'note', 'category', 'linkedModule', 'linkedItemId', 'linkedLabel', 'completed', 'reminderMinutesBefore']);
+        allow delete: if isValidId(uid) && isValidId(eventId) && isOwner(uid);
+      }
+
+      match /alarms/{alarmId} {
+        allow get: if isValidId(uid) && isValidId(alarmId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(alarmId) && isOwner(uid) && isValidAlarm(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(alarmId) && isOwner(uid) && isValidAlarm(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'time', 'daysOfWeek', 'date', 'enabled', 'soundType', 'linkedModule', 'linkedItemId', 'linkedLabel', 'lastTriggeredKey']);
+        allow delete: if isValidId(uid) && isValidId(alarmId) && isOwner(uid);
+      }
+    }
+
+    // Payment Claims Queue
+    match /paymentClaims/{claimId} {
+      allow get: if isValidId(claimId) && isVerified() && (existing().uid == request.auth.uid || isAdminOwner());
+      allow list: if isVerified() && (existing().uid == request.auth.uid || isAdminOwner());
+      allow create: if isValidId(claimId)
+        && isVerified()
+        && isValidPaymentClaim(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(claimId)
+        && isAdminOwner()
+        && isValidPaymentClaim(incoming())
+        && existing().status == 'pending'
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(claimId) && isAdminOwner();
+    }
+
+    // Compact Weekly League Boards (No PII)
+    match /leaderboards/{leagueWeekId} {
+      allow get: if isValidId(leagueWeekId) && isVerified();
+      allow list: if isVerified();
+      allow create, update: if isValidId(leagueWeekId)
+        && isVerified()
+        && isValidLeagueBoard(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(leagueWeekId) && isAdminOwner();
+    }
+
+    // Remote System Config
+    match /system_config/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isAdminOwner();
+      allow create, update: if isValidId(docId)
+        && isAdminOwner()
+        && incoming().keys().hasAll(['whatsappAdmin', 'maintenanceMode', 'updatedAt'])
+        && incoming().keys().hasOnly(['qrisImageUrl', 'whatsappAdmin', 'premiumPriceRp', 'globalAnnouncement', 'maintenanceMode', 'updatedAt'])
+        && (!('qrisImageUrl' in incoming()) || (incoming().qrisImageUrl is string && incoming().qrisImageUrl.size() <= 2000))
+        && incoming().whatsappAdmin is string && incoming().whatsappAdmin.size() <= 32
+        && (!('premiumPriceRp' in incoming()) || (incoming().premiumPriceRp is number && incoming().premiumPriceRp >= 0))
+        && (!('globalAnnouncement' in incoming()) || (incoming().globalAnnouncement is string && incoming().globalAnnouncement.size() <= 280))
+        && incoming().maintenanceMode is bool
+        && incoming().updatedAt is timestamp;
+      allow delete: if isValidId(docId) && isAdminOwner();
+    }
+
+    // Admin Transactions Ledger (Owner Only)
+    match /admin_transactions/{txId} {
+      allow get: if isValidId(txId) && isAdminOwner();
+      allow list: if isAdminOwner();
+      allow create: if isValidId(txId)
+        && isAdminOwner()
+        && incoming().keys().hasAll(['claimId', 'uid', 'userEmail', 'claimType', 'amountRp', 'approvedBy', 'createdAt'])
+        && incoming().keys().hasOnly(['claimId', 'uid', 'userEmail', 'claimType', 'amountRp', 'approvedBy', 'createdAt'])
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
