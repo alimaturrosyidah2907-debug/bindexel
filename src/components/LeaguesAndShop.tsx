@@ -116,11 +116,7 @@ export const LeaguesAndShop: React.FC<LeaguesAndShopProps> = ({
           proofNote,
         });
       }
-      const waText = encodeURIComponent(
-        `Halo Admin Bindexel, saya konfirmasi Top-Up Spark Coins.\nPaket: ${topupPkg.label} (Rp ${topupPkg.priceRp.toLocaleString('id-ID')})\nPengirim: ${senderName}\nEmail: ${profile.email}\nUID: ${profile.uid}`
-      );
-      window.open(`https://wa.me/${systemConfig.whatsappAdmin}?text=${waText}`, '_blank', 'noopener');
-      onNotify('Klaim Top-Up tercatat! Menunggu persetujuan Owner di Admin Portal.');
+      onNotify('Klaim Top-Up tercatat! Spark Coins akan ditambahkan setelah verifikasi pembayaran selesai.');
       setTopupPkg(null);
       setSenderName('');
       setProofNote('');
@@ -378,7 +374,7 @@ export const LeaguesAndShop: React.FC<LeaguesAndShopProps> = ({
           <div>
             <h2 className="text-base font-semibold">Top-Up Spark Coins</h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Pembayaran via QRIS + konfirmasi klaim otomatis ke Admin
+              Pembayaran via QRIS + pencatatan klaim otomatis di aplikasi
             </p>
           </div>
 
@@ -538,7 +534,7 @@ export const LeaguesAndShop: React.FC<LeaguesAndShopProps> = ({
               />
             ) : (
               <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-dashed border-[var(--border-subtle)] text-center text-xs text-[var(--text-muted)]">
-                Scan QRIS resmi Bindexel atau konfirmasi langsung ke WhatsApp Admin.
+                Lakukan transfer lalu lengkapi formulir konfirmasi pembayaran di bawah ini.
               </div>
             )}
             <input
@@ -576,7 +572,7 @@ export const LeaguesAndShop: React.FC<LeaguesAndShopProps> = ({
                 disabled={submittingClaim}
                 className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
               >
-                {submittingClaim ? 'Mengirim...' : 'Kirim Klaim & Konfirmasi WA'}
+                {submittingClaim ? 'Mengirim...' : 'Kirim Konfirmasi Pembayaran'}
               </button>
             </div>
           </form>

@@ -7,13 +7,25 @@ import {
   Edit3,
   Image as ImageIcon,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import {LOVE_LANGUAGE_OPTIONS, MBTI_PROFILES} from '../data/spiritualData';
+import {
+  CHRONOTYPE_OPTIONS,
+  ENNEAGRAM_OPTIONS,
+  HATE_LANGUAGE_OPTIONS,
+  INTELLIGENCE_PROFILES,
+  LIFE_PATH_INSIGHTS,
+  LOVE_LANGUAGE_OPTIONS,
+  MBTI_PROFILES,
+  STRESS_RESPONSE_OPTIONS,
+  synthesizePersonalityProfile,
+  TEMPERAMENT_PROFILES,
+} from '../data/spiritualData';
 import type {DreamItem, WorkspaceState} from '../types/pixelbind';
-import {computeZodiacAndShio} from '../utils/analytics';
+import {computeLifePath, computeWeton, computeZodiacAndShio} from '../utils/analytics';
 import {compressImageToWebP} from '../utils/crypto';
 
 interface SelfDiscoveryHubProps {
@@ -21,6 +33,7 @@ interface SelfDiscoveryHubProps {
   onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
   onSetDreams: (dreams: DreamItem[]) => void;
   onSoftDeleteToast: (label: string, undo: () => void) => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const SelfDiscoveryHub: React.FC<SelfDiscoveryHubProps> = ({
@@ -28,10 +41,41 @@ export const SelfDiscoveryHub: React.FC<SelfDiscoveryHubProps> = ({
   onUpdateProfile,
   onSetDreams,
   onSoftDeleteToast,
+  onNotify,
 }) => {
   const {profile} = workspace;
   const mbti = MBTI_PROFILES[profile.mbtiType] || MBTI_PROFILES.INFP;
   const {zodiac, shio, age} = computeZodiacAndShio(profile.birthDate);
+  const weton = computeWeton(profile.birthDate);
+  const lifePathNumber = computeLifePath(profile.birthDate);
+  const lifePathInfo = lifePathNumber ? LIFE_PATH_INSIGHTS[lifePathNumber] : null;
+  const hateLangs = profile.hateLanguage || [];
+
+  const combinedSynthesis = synthesizePersonalityProfile({
+    displayName: profile.fullName || profile.nickname,
+    age,
+    birthDate: profile.birthDate,
+    zodiac,
+    shio,
+    wetonLabel: weton.label,
+    neptu: weton.neptu,
+    lifePathNumber,
+    mbtiType: profile.mbtiType,
+    temperament: profile.temperament,
+    intelligenceType: profile.intelligenceType,
+    enneagramType: profile.enneagramType,
+    chronotype: profile.chronotype,
+    stressResponse: profile.stressResponse,
+    loveLanguage: profile.loveLanguage,
+    hateLanguage: hateLangs,
+    coreValues: profile.coreValues,
+  });
+
+  const handleSyncPersonality = () => {
+    onUpdateProfile({personalitySyncedAtMs: Date.now()});
+    void confetti({particleCount: 40, spread: 55, origin: {y: 0.72}});
+    onNotify?.('Analisis kepribadian gabungan berhasil disinkronkan!');
+  };
 
   const [newCoreValue, setNewCoreValue] = useState('');
   const [dreamTitle, setDreamTitle] = useState('');
@@ -191,11 +235,117 @@ export const SelfDiscoveryHub: React.FC<SelfDiscoveryHubProps> = ({
             </div>
           </div>
 
-          <p className="text-xs text-[var(--text-muted)]">
-            Zodiak: <strong className="text-[var(--text-main)]">{zodiac}</strong> · Shio:{' '}
-            <strong className="text-[var(--text-main)]">{shio}</strong> · Usia:{' '}
-            <strong className="text-[var(--text-main)] font-mono-num">{age ?? '-'} th</strong>
-          </p>
+          <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            <div>
+              <span className="text-[11px] text-[var(--text-muted)] block">Zodiak &amp; Usia</span>
+              <strong className="text-[var(--text-main)]">{zodiac} · {age ?? '-'} th</strong>
+            </div>
+            <div>
+              <span className="text-[11px] text-[var(--text-muted)] block">Shio &amp; Weton Jawa</span>
+              <strong className="text-[var(--text-main)]">
+                {shio} · {weton.label} {weton.neptu > 0 ? `(Neptu ${weton.neptu})` : ''}
+              </strong>
+            </div>
+            <div>
+              <span className="text-[11px] text-[var(--text-muted)] block">Life Path Number</span>
+              <strong className="text-[var(--primary)] font-mono-num">
+                {lifePathNumber ? `#${lifePathNumber} ${lifePathInfo?.title || ''}` : '-'}
+              </strong>
+            </div>
+          </div>
+
+          {/* 4 Tipe Kepribadian & Kecerdasan */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[var(--text-muted)] mb-1">
+                4 Tipe Kepribadian (Temperamen)
+              </label>
+              <select
+                value={profile.temperament || ''}
+                onChange={(e) => onUpdateProfile({temperament: e.target.value})}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+              >
+                <option value="">Pilih Temperamen...</option>
+                {TEMPERAMENT_PROFILES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[var(--text-muted)] mb-1">
+                Tipe Kecerdasan Dominan
+              </label>
+              <select
+                value={profile.intelligenceType || ''}
+                onChange={(e) => onUpdateProfile({intelligenceType: e.target.value})}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+              >
+                <option value="">Pilih Tipe Kecerdasan...</option>
+                {INTELLIGENCE_PROFILES.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[var(--text-muted)] mb-1">
+                Tipe Enneagram
+              </label>
+              <select
+                value={profile.enneagramType || ''}
+                onChange={(e) => onUpdateProfile({enneagramType: e.target.value})}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+              >
+                <option value="">Pilih Enneagram...</option>
+                {ENNEAGRAM_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[var(--text-muted)] mb-1">
+                Kronotipe Energi Harian
+              </label>
+              <select
+                value={profile.chronotype || ''}
+                onChange={(e) => onUpdateProfile({chronotype: e.target.value})}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+              >
+                <option value="">Pilih Kronotipe...</option>
+                {CHRONOTYPE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-[var(--text-muted)] mb-1">
+              Respon Stres Alami (Stress Response)
+            </label>
+            <select
+              value={profile.stressResponse || ''}
+              onChange={(e) => onUpdateProfile({stressResponse: e.target.value})}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+            >
+              <option value="">Pilih pola respons saat tertekan...</option>
+              {STRESS_RESPONSE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* Love Languages */}
           <div>
@@ -221,6 +371,38 @@ export const SelfDiscoveryHub: React.FC<SelfDiscoveryHubProps> = ({
                     }`}
                   >
                     {ll}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Hate Languages */}
+          <div>
+            <p className="text-xs font-medium text-[var(--text-muted)] mb-2">
+              Hate Language (Hal yang Menguras Energi Emosi)
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {HATE_LANGUAGE_OPTIONS.map((hl) => {
+                const active = hateLangs.includes(hl);
+                return (
+                  <button
+                    key={hl}
+                    type="button"
+                    onClick={() =>
+                      onUpdateProfile({
+                        hateLanguage: active
+                          ? hateLangs.filter((x) => x !== hl)
+                          : [...hateLangs, hl].slice(0, 6),
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                      active
+                        ? 'border-rose-400 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300'
+                        : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {hl}
                   </button>
                 );
               })}
@@ -264,44 +446,121 @@ export const SelfDiscoveryHub: React.FC<SelfDiscoveryHubProps> = ({
               </form>
             )}
           </div>
+
+          {/* Sinkronkan Button */}
+          <div className="pt-2 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={handleSyncPersonality}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs sm:text-sm font-bold shadow-sm transition"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Sinkronkan Analisis Kepribadian
+            </button>
+          </div>
         </div>
 
-        {/* MBTI Analysis Card */}
-        <div className="lg:col-span-6 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
-          <div>
-            <p className="text-xs font-semibold text-[var(--primary)]">Analisis Kepribadian MBTI</p>
-            <h2 className="font-editorial text-2xl font-bold mt-0.5">
-              {mbti.code} — {mbti.title}
-            </h2>
+        {/* MBTI & Combined Personality Analysis Card */}
+        <div className="lg:col-span-6 space-y-5">
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
+            <div>
+              <p className="text-xs font-semibold text-[var(--primary)]">Analisis Kepribadian MBTI</p>
+              <h2 className="font-editorial text-2xl font-bold mt-0.5">
+                {mbti.code} — {mbti.title}
+              </h2>
+            </div>
+
+            <div className="space-y-3 text-sm">
+              <div>
+                <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Kekuatan Utama</h3>
+                <ul className="list-disc pl-5 space-y-1">
+                  {mbti.strengths.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Potensi Blind Spot</h3>
+                <ul className="list-disc pl-5 space-y-1">
+                  {mbti.blindSpots.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Strategi Meredakan Stres</h3>
+                <ul className="list-disc pl-5 space-y-1">
+                  {mbti.stressRelief.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-3 text-sm">
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Kekuatan Utama</h3>
-              <ul className="list-disc pl-5 space-y-1">
-                {mbti.strengths.map((s) => (
-                  <li key={s}>{s}</li>
-                ))}
-              </ul>
+          {/* Unified Synced Personality Synthesis */}
+          <div className="rounded-2xl bg-[var(--bg-card)] border-2 border-[var(--primary)]/30 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--primary)]">
+                  Analisis Kepribadian Gabungan
+                </span>
+                <h2 className="font-editorial text-lg font-bold mt-0.5">
+                  {combinedSynthesis.headline}
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
+                {profile.personalitySyncedAtMs
+                  ? `Tersinkronisasi: ${new Date(profile.personalitySyncedAtMs).toLocaleTimeString('id-ID', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`
+                  : 'Belum disinkronkan'}
+              </span>
             </div>
 
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Potensi Blind Spot</h3>
-              <ul className="list-disc pl-5 space-y-1">
-                {mbti.blindSpots.map((s) => (
-                  <li key={s}>{s}</li>
-                ))}
-              </ul>
-            </div>
+            {!profile.personalitySyncedAtMs ? (
+              <div className="p-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
+                Lengkapi data profil psikologi, tanggal lahir, dan preferensi di sebelah kiri, lalu klik tombol <strong>Sinkronkan Analisis Kepribadian</strong> untuk menyusun pembacaan karakter gabungan Anda.
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs leading-relaxed">
+                <p className="p-3.5 rounded-xl bg-[var(--primary-soft)] text-[var(--text-main)] font-medium">
+                  {combinedSynthesis.narrative}
+                </p>
 
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--text-muted)] mb-1">Strategi Meredakan Stres</h3>
-              <ul className="list-disc pl-5 space-y-1">
-                {mbti.stressRelief.map((s) => (
-                  <li key={s}>{s}</li>
-                ))}
-              </ul>
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                    <p className="font-bold text-[var(--primary)]">Potensi &amp; Kekuatan Sinergis</p>
+                    <ul className="list-disc pl-4 space-y-1 text-[var(--text-muted)]">
+                      {combinedSynthesis.strengthHighlights.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                    <p className="font-bold text-[var(--primary)]">Dinamika Relasi &amp; Batas Emosi</p>
+                    <ul className="list-disc pl-4 space-y-1 text-[var(--text-muted)]">
+                      {combinedSynthesis.relationalNotes.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                  <p className="font-bold text-[var(--primary)]">Kompas Keseimbangan &amp; Pertumbuhan</p>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--text-muted)]">
+                    {combinedSynthesis.growthCompass.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

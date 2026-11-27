@@ -38,11 +38,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           proofNote,
         });
       }
-      const waText = encodeURIComponent(
-        `Halo Admin Bindexel, saya ingin konfirmasi aktivasi Premium.\nNama Pengirim: ${senderName}\nEmail: ${profile.email}\nUID: ${profile.uid}`
-      );
-      window.open(`https://wa.me/${systemConfig.whatsappAdmin}?text=${waText}`, '_blank', 'noopener');
-      onNotify('Klaim Premium terkirim! Admin akan segera mengaktifkan akun Anda.');
+      onNotify('Klaim aktivasi Premium terkirim! Status akun Anda akan segera diperbarui setelah verifikasi.');
     } finally {
       setSubmitting(false);
     }
@@ -121,7 +117,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             disabled={submitting}
             className="w-full py-2.5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-sm font-semibold"
           >
-            {submitting ? 'Mengirim...' : 'Konfirmasi Pembayaran via WhatsApp'}
+            {submitting ? 'Mengirim...' : 'Kirim Konfirmasi Pembayaran'}
           </button>
         </form>
       </div>

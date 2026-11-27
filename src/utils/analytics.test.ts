@@ -5,10 +5,13 @@ import {
   calculateSavingsStats,
   calculateSleepHours,
   computeAnalyticsSummary,
+  computeFinanceSummary,
   computeFlameStatus,
+  computeLifePath,
   computePearsonCorrelation,
   computeWeeklyXPDelta,
   computeWellnessRingMetrics,
+  computeWeton,
   computeZodiacAndShio,
   createEmptyWorkspaceData,
   generateSavingsBoxes,
@@ -18,6 +21,8 @@ import {
   isSingleAdminEmail,
   OWNER_EMAIL,
   shouldTriggerAlarm,
+  shouldTriggerCalendarReminder,
+  shouldTriggerJournalReminder,
   TRIAL_DURATION_MS,
 } from './analytics';
 
@@ -259,4 +264,67 @@ test('computeWellnessRingMetrics computes calibrated ring percentages', () => {
   assert.equal(rings.habitPct, 100);
   assert.equal(rings.moodPct, 90);
   assert.equal(rings.overallScore, 98);
+});
+
+test('computeWeton calculates Javanese weton and neptu accurately', () => {
+  const independence = computeWeton('1945-08-17');
+  assert.equal(independence.dayName, 'Jumat');
+  assert.equal(independence.pasaran, 'Legi');
+  assert.equal(independence.label, 'Jumat Legi');
+  assert.equal(independence.neptu, 11);
+
+  const epoch = computeWeton('1970-01-01');
+  assert.equal(epoch.label, 'Kamis Wage');
+  assert.equal(epoch.neptu, 12);
+});
+
+test('computeLifePath computes single-digit and master numbers accurately', () => {
+  assert.equal(computeLifePath('1999-07-29'), 1); // 1+9+9+9+0+7+2+9=46 -> 10 -> 1
+  assert.equal(computeLifePath('1992-07-11'), 3); // 1+9+9+2+0+7+1+1=30 -> 3
+  assert.equal(computeLifePath('1984-05-06'), 33); // 1+9+8+4+0+5+0+6=33 (master number)
+  assert.equal(computeLifePath(''), null);
+});
+
+test('computeFinanceSummary computes monthly totals, wallet balances, and ignores soft-deleted rows', () => {
+  const summary = computeFinanceSummary(
+    [
+      {id: 'f1', type: 'income', amount: 5000000, category: 'Gaji & Honor', wallet: 'Rekening Bank', title: 'Gaji', date: '2026-11-01', createdAtMs: 1},
+      {id: 'f2', type: 'expense', amount: 1500000, category: 'Makan & Minum', wallet: 'E-Wallet', title: 'Makan', date: '2026-11-10', createdAtMs: 2},
+      {id: 'f3', type: 'expense', amount: 500000, category: 'Transportasi', wallet: 'Tunai', title: 'Bensin', date: '2026-10-20', createdAtMs: 3},
+      {id: 'f4', type: 'expense', amount: 900000, category: 'Belanja Harian', wallet: 'Tunai', title: 'Hapus', date: '2026-11-15', deletedAt: '2026-11-16', createdAtMs: 4},
+    ],
+    '2026-11'
+  );
+  assert.equal(summary.monthlyIncome, 5000000);
+  assert.equal(summary.monthlyExpense, 1500000);
+  assert.equal(summary.monthlyNet, 3500000);
+  assert.equal(summary.savingsRatePct, 70);
+  assert.equal(summary.allTimeBalance, 3000000);
+  assert.equal(summary.walletBalances['Rekening Bank'], 5000000);
+  assert.equal(summary.walletBalances['E-Wallet'], -1500000);
+  assert.equal(summary.walletBalances['Tunai'], -500000);
+});
+
+test('shouldTriggerCalendarReminder and shouldTriggerJournalReminder fire once per matching minute', () => {
+  const ev: CalendarEvent = {
+    id: 'ev-1',
+    title: 'Meeting Proyek',
+    date: '2026-11-27',
+    time: '09:30',
+    category: 'reminder',
+    completed: false,
+    reminderMinutesBefore: 15,
+    createdAtMs: 1,
+  };
+  const nowAt915 = new Date('2026-11-27T09:15:00');
+  const seen = new Set<string>();
+  assert.equal(shouldTriggerCalendarReminder(ev, nowAt915, seen), true);
+  seen.add('ev-1@2026-11-27 09:15');
+  assert.equal(shouldTriggerCalendarReminder(ev, nowAt915, seen), false);
+  assert.equal(shouldTriggerCalendarReminder({...ev, completed: true}, nowAt915), false);
+
+  const nowAt2030 = new Date('2026-11-27T20:30:00');
+  assert.equal(shouldTriggerJournalReminder(true, '20:30', nowAt2030, ''), true);
+  assert.equal(shouldTriggerJournalReminder(true, '20:30', nowAt2030, '2026-11-27 20:30'), false);
+  assert.equal(shouldTriggerJournalReminder(false, '20:30', nowAt2030, ''), false);
 });

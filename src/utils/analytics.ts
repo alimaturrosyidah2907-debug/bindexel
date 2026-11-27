@@ -1,6 +1,7 @@
 import type {
   AlarmItem,
   CalendarEvent,
+  FinanceTransaction,
   HabitCalendar,
   JournalPage,
   SavingsBox,
@@ -49,6 +50,40 @@ export function shouldTriggerAlarm(alarm: AlarmItem, now: Date = new Date()): bo
   const triggerStamp = `${dateKey} ${timeKey}`;
   if (alarm.lastTriggeredKey === triggerStamp) return false;
   return true;
+}
+
+export function shouldTriggerCalendarReminder(
+  ev: CalendarEvent,
+  now: Date = new Date(),
+  triggeredKeys?: Set<string>
+): boolean {
+  if (ev.completed || !ev.date || !ev.time || !ev.time.includes(':')) return false;
+  const eventMs = new Date(`${ev.date}T${ev.time}:00`).getTime();
+  if (Number.isNaN(eventMs)) return false;
+  const offsetMin = Math.max(0, ev.reminderMinutesBefore ?? 0);
+  const triggerAt = new Date(eventMs - offsetMin * 60000);
+  const nowDate = toDateKey(now);
+  const nowTime = toTimeKey(now);
+  if (toDateKey(triggerAt) !== nowDate || toTimeKey(triggerAt) !== nowTime) {
+    return false;
+  }
+  const stamp = `${ev.id}@${nowDate} ${nowTime}`;
+  if (triggeredKeys && triggeredKeys.has(stamp)) return false;
+  return true;
+}
+
+export function shouldTriggerJournalReminder(
+  enabled: boolean | undefined,
+  reminderTime: string | undefined,
+  now: Date = new Date(),
+  lastTriggeredKey?: string
+): boolean {
+  if (!enabled || !reminderTime || !reminderTime.includes(':')) return false;
+  const nowDate = toDateKey(now);
+  const nowTime = toTimeKey(now);
+  if (nowTime !== reminderTime) return false;
+  const stamp = `${nowDate} ${nowTime}`;
+  return lastTriggeredKey !== stamp;
 }
 
 export function calculateSleepHours(sleepStart?: string, sleepEnd?: string): number {
@@ -122,6 +157,118 @@ export function computeZodiacAndShio(birthDateStr: string): {
   }
 
   return {zodiac, shio, age: Math.max(0, age)};
+}
+
+export function computeWeton(birthDateStr: string): {
+  dayName: string;
+  pasaran: string;
+  label: string;
+  neptu: number;
+} {
+  if (!birthDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(birthDateStr)) {
+    return {dayName: '-', pasaran: '-', label: '-', neptu: 0};
+  }
+  const [y, m, d] = birthDateStr.split('-').map(Number);
+  const utcMs = Date.UTC(y, m - 1, d);
+  if (Number.isNaN(utcMs)) return {dayName: '-', pasaran: '-', label: '-', neptu: 0};
+  const check = new Date(utcMs);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) {
+    return {dayName: '-', pasaran: '-', label: '-', neptu: 0};
+  }
+  const epochDay = Math.floor(utcMs / 86400000);
+  // 1970-01-01 (epochDay = 0) was Kamis Wage
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const dayNeptu = [5, 4, 3, 7, 8, 6, 9];
+  const pasarans = ['Legi', 'Pahing', 'Pon', 'Wage', 'Kliwon'];
+  const pasaranNeptu = [5, 9, 7, 4, 8];
+
+  const dayIdx = ((4 + epochDay) % 7 + 7) % 7;
+  const pasaranIdx = ((3 + epochDay) % 5 + 5) % 5;
+  const dayName = days[dayIdx];
+  const pasaran = pasarans[pasaranIdx];
+  const neptu = dayNeptu[dayIdx] + pasaranNeptu[pasaranIdx];
+  return {
+    dayName,
+    pasaran,
+    label: `${dayName} ${pasaran}`,
+    neptu,
+  };
+}
+
+export function computeLifePath(birthDateStr: string): number | null {
+  if (!birthDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(birthDateStr)) return null;
+  const digits = birthDateStr.replace(/\D/g, '');
+  if (digits.length !== 8) return null;
+  let sum = digits.split('').reduce((acc, ch) => acc + Number(ch), 0);
+  if (sum <= 0) return null;
+  while (sum > 9 && sum !== 11 && sum !== 22 && sum !== 33) {
+    sum = String(sum)
+      .split('')
+      .reduce((acc, ch) => acc + Number(ch), 0);
+  }
+  return sum;
+}
+
+export interface FinanceSummary {
+  monthlyIncome: number;
+  monthlyExpense: number;
+  monthlyNet: number;
+  savingsRatePct: number;
+  allTimeBalance: number;
+  walletBalances: Record<string, number>;
+  expenseByCategory: Array<{category: string; total: number}>;
+  incomeByCategory: Array<{category: string; total: number}>;
+}
+
+export function computeFinanceSummary(
+  transactions: FinanceTransaction[],
+  monthKey?: string
+): FinanceSummary {
+  const active = transactions.filter((t) => !t.deletedAt);
+  let allTimeBalance = 0;
+  const walletBalances: Record<string, number> = {};
+
+  for (const tx of active) {
+    const signed = tx.type === 'income' ? tx.amount : -tx.amount;
+    allTimeBalance += signed;
+    const w = tx.wallet || 'Tunai';
+    walletBalances[w] = (walletBalances[w] || 0) + signed;
+  }
+
+  const scoped = monthKey ? active.filter((t) => t.date.startsWith(monthKey)) : active;
+  let monthlyIncome = 0;
+  let monthlyExpense = 0;
+  const expMap: Record<string, number> = {};
+  const incMap: Record<string, number> = {};
+
+  for (const tx of scoped) {
+    if (tx.type === 'income') {
+      monthlyIncome += tx.amount;
+      incMap[tx.category] = (incMap[tx.category] || 0) + tx.amount;
+    } else {
+      monthlyExpense += tx.amount;
+      expMap[tx.category] = (expMap[tx.category] || 0) + tx.amount;
+    }
+  }
+
+  const monthlyNet = monthlyIncome - monthlyExpense;
+  const savingsRatePct =
+    monthlyIncome > 0 ? Math.max(-100, Math.min(100, Math.round((monthlyNet / monthlyIncome) * 100))) : 0;
+
+  return {
+    monthlyIncome,
+    monthlyExpense,
+    monthlyNet,
+    savingsRatePct,
+    allTimeBalance,
+    walletBalances,
+    expenseByCategory: Object.entries(expMap)
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, total]) => ({category, total})),
+    incomeByCategory: Object.entries(incMap)
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, total]) => ({category, total})),
+  };
 }
 
 export function generateSavingsBoxes(targetAmount: number, durationDays: number): SavingsBox[] {
@@ -468,6 +615,14 @@ export function createEmptyWorkspaceData(nowMs: number = Date.now()): WorkspaceS
       birthDate: '',
       mbtiType: 'INFP',
       loveLanguage: [],
+      hateLanguage: [],
+      temperament: '',
+      intelligenceType: '',
+      chronotype: '',
+      stressResponse: '',
+      enneagramType: '',
+      journalReminderEnabled: false,
+      journalReminderTime: '20:30',
       coreValues: [],
       energyLevel: 75,
       energyNote: '',
@@ -503,6 +658,8 @@ export function createEmptyWorkspaceData(nowMs: number = Date.now()): WorkspaceS
     customRituals: [],
     calendarEvents: [],
     alarms: [],
+    financeTransactions: [],
+    financeBudgets: [],
     inbox: [],
     leagueEntries: [],
     systemConfig: {

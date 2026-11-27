@@ -17,6 +17,15 @@
         "birthDate": { "type": "string", "maxLength": 20 },
         "mbtiType": { "type": "string", "maxLength": 8 },
         "loveLanguage": { "type": "array" },
+        "hateLanguage": { "type": "array" },
+        "temperament": { "type": "string", "maxLength": 24 },
+        "intelligenceType": { "type": "string", "maxLength": 40 },
+        "chronotype": { "type": "string", "maxLength": 64 },
+        "stressResponse": { "type": "string", "maxLength": 64 },
+        "enneagramType": { "type": "string", "maxLength": 64 },
+        "personalitySyncedAtMs": { "type": "number" },
+        "journalReminderEnabled": { "type": "boolean" },
+        "journalReminderTime": { "type": "string", "maxLength": 10 },
         "coreValues": { "type": "array" },
         "energyLevel": { "type": "number" },
         "energyNote": { "type": "string", "maxLength": 280 },
@@ -287,6 +296,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["claimId", "uid", "userEmail", "claimType", "amountRp", "approvedBy", "createdAt"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Personal income or expense ledger entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "wallet": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 300 },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "type", "amount", "category", "wallet", "title", "date", "createdAt"]
+    },
+    "FinanceBudget": {
+      "title": "FinanceBudget",
+      "description": "Monthly expense budget cap per category.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "limitAmount": { "type": "number" },
+        "monthKey": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "category", "limitAmount", "monthKey", "createdAt"]
+    },
+    "AdminSecurityConfig": {
+      "title": "AdminSecurityConfig",
+      "description": "Salted PBKDF2 hashes for Owner 2-Factor authentication (Password + PIN).",
+      "type": "object",
+      "properties": {
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "pinSalt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passwordHash", "passwordSalt", "pinHash", "pinSalt", "updatedAt"]
     }
   },
   "firestore": {
@@ -334,6 +387,14 @@
       "schema": { "$ref": "#/entities/AlarmItem" },
       "description": "Scheduled alarms connected across user modules."
     },
+    "/users/{uid}/financeTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinanceTransaction" },
+      "description": "Personal finance income and expense entries."
+    },
+    "/users/{uid}/financeBudgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/FinanceBudget" },
+      "description": "Monthly spending budget caps per category."
+    },
     "/paymentClaims/{claimId}": {
       "schema": { "$ref": "#/entities/PaymentClaim" },
       "description": "Payment claims queue reviewed by the Owner."
@@ -349,6 +410,10 @@
     "/admin_transactions/{txId}": {
       "schema": { "$ref": "#/entities/AdminTransaction" },
       "description": "Owner-only financial transaction ledger."
+    },
+    "/admin_security/{docId}": {
+      "schema": { "$ref": "#/entities/AdminSecurityConfig" },
+      "description": "Owner-only salted PBKDF2 2FA credential hashes."
     }
   }
 }

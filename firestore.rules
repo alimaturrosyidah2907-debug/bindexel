@@ -51,7 +51,10 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'uid', 'email', 'role', 'isPremium', 'firstTopupUsed',
         'createdAt', 'updatedAt', 'nickname', 'fullName', 'birthDate',
-        'mbtiType', 'loveLanguage', 'coreValues', 'energyLevel', 'energyNote',
+        'mbtiType', 'loveLanguage', 'hateLanguage', 'temperament', 'intelligenceType',
+        'chronotype', 'stressResponse', 'enneagramType', 'personalitySyncedAtMs',
+        'journalReminderEnabled', 'journalReminderTime',
+        'coreValues', 'energyLevel', 'energyNote',
         'religionMode', 'streakCount', 'longestStreak', 'sparkCoins', 'weeklyXP',
         'leagueTier', 'streakShields', 'phoenixFeathers', 'lastActiveDate',
         'lastRewardDate', 'hideFromLeague', 'twinFlameCode', 'partnerCode',
@@ -70,6 +73,15 @@ service cloud.firestore {
       && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20))
       && (!('mbtiType' in data) || (data.mbtiType is string && data.mbtiType.size() <= 8))
       && (!('loveLanguage' in data) || (data.loveLanguage is list && data.loveLanguage.size() <= 5))
+      && (!('hateLanguage' in data) || (data.hateLanguage is list && data.hateLanguage.size() <= 8))
+      && (!('temperament' in data) || (data.temperament is string && data.temperament.size() <= 24))
+      && (!('intelligenceType' in data) || (data.intelligenceType is string && data.intelligenceType.size() <= 40))
+      && (!('chronotype' in data) || (data.chronotype is string && data.chronotype.size() <= 64))
+      && (!('stressResponse' in data) || (data.stressResponse is string && data.stressResponse.size() <= 64))
+      && (!('enneagramType' in data) || (data.enneagramType is string && data.enneagramType.size() <= 64))
+      && (!('personalitySyncedAtMs' in data) || (data.personalitySyncedAtMs is number && data.personalitySyncedAtMs >= 0))
+      && (!('journalReminderEnabled' in data) || data.journalReminderEnabled is bool)
+      && (!('journalReminderTime' in data) || (data.journalReminderTime is string && data.journalReminderTime.size() <= 10))
       && (!('coreValues' in data) || (data.coreValues is list && data.coreValues.size() <= 5))
       && (!('energyLevel' in data) || (data.energyLevel is number && data.energyLevel >= 0 && data.energyLevel <= 100))
       && (!('energyNote' in data) || (data.energyNote is string && data.energyNote.size() <= 280))
@@ -268,6 +280,33 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidFinanceTransaction(data, uid) {
+      return data.keys().hasAll(['uid', 'type', 'amount', 'category', 'wallet', 'title', 'date', 'createdAt'])
+      && data.keys().hasOnly([
+        'uid', 'type', 'amount', 'category', 'wallet', 'title', 'date', 'note', 'deletedAt', 'createdAt'
+      ])
+      && data.uid == uid
+      && data.type in ['income', 'expense']
+      && data.amount is number && data.amount > 0 && data.amount <= 100000000000
+      && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+      && data.wallet is string && data.wallet.size() >= 1 && data.wallet.size() <= 40
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+      && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+      && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidFinanceBudget(data, uid) {
+      return data.keys().hasAll(['uid', 'category', 'limitAmount', 'monthKey', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'category', 'limitAmount', 'monthKey', 'createdAt'])
+      && data.uid == uid
+      && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+      && data.limitAmount is number && data.limitAmount > 0 && data.limitAmount <= 100000000000
+      && data.monthKey is string && data.monthKey.size() >= 1 && data.monthKey.size() <= 20
+      && data.createdAt is timestamp;
+    }
+
     function isValidPaymentClaim(data) {
       return data.keys().hasAll(['uid', 'userEmail', 'claimType', 'packageId', 'amountRp', 'senderName', 'status', 'createdAt'])
       && data.keys().hasOnly(['uid', 'userEmail', 'claimType', 'packageId', 'amountRp', 'coinsAmount', 'senderName', 'transferTime', 'proofNote', 'status', 'createdAt'])
@@ -335,7 +374,10 @@ service cloud.firestore {
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'updatedAt', 'nickname', 'fullName', 'birthDate', 'mbtiType',
-              'loveLanguage', 'coreValues', 'energyLevel', 'energyNote',
+              'loveLanguage', 'hateLanguage', 'temperament', 'intelligenceType',
+              'chronotype', 'stressResponse', 'enneagramType', 'personalitySyncedAtMs',
+              'journalReminderEnabled', 'journalReminderTime',
+              'coreValues', 'energyLevel', 'energyNote',
               'religionMode', 'streakCount', 'longestStreak', 'sparkCoins',
               'weeklyXP', 'streakShields', 'phoenixFeathers', 'lastActiveDate',
               'lastRewardDate', 'hideFromLeague', 'twinFlameCode', 'partnerCode',
@@ -425,6 +467,22 @@ service cloud.firestore {
         allow update: if isValidId(uid) && isValidId(alarmId) && isOwner(uid) && isValidAlarm(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'time', 'daysOfWeek', 'date', 'enabled', 'soundType', 'linkedModule', 'linkedItemId', 'linkedLabel', 'lastTriggeredKey']);
         allow delete: if isValidId(uid) && isValidId(alarmId) && isOwner(uid);
       }
+
+      match /financeTransactions/{txId} {
+        allow get: if isValidId(uid) && isValidId(txId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(txId) && isOwner(uid) && isValidFinanceTransaction(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(txId) && isOwner(uid) && isValidFinanceTransaction(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(txId) && isOwner(uid);
+      }
+
+      match /financeBudgets/{budgetId} {
+        allow get: if isValidId(uid) && isValidId(budgetId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(budgetId) && isOwner(uid) && isValidFinanceBudget(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(budgetId) && isOwner(uid) && isValidFinanceBudget(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(budgetId) && isOwner(uid);
+      }
     }
 
     // Payment Claims Queue
@@ -484,6 +542,23 @@ service cloud.firestore {
         && incoming().keys().hasOnly(['claimId', 'uid', 'userEmail', 'claimType', 'amountRp', 'approvedBy', 'createdAt'])
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Owner 2FA Salted Credential Hashes (Password + PIN)
+    match /admin_security/{docId} {
+      allow get: if isValidId(docId) && docId == 'auth' && isAdminOwner();
+      allow list: if false;
+      allow create, update: if isValidId(docId)
+        && docId == 'auth'
+        && isAdminOwner()
+        && incoming().keys().hasAll(['passwordHash', 'passwordSalt', 'pinHash', 'pinSalt', 'updatedAt'])
+        && incoming().keys().hasOnly(['passwordHash', 'passwordSalt', 'pinHash', 'pinSalt', 'updatedAt'])
+        && incoming().passwordHash is string && incoming().passwordHash.size() >= 16 && incoming().passwordHash.size() <= 128
+        && incoming().passwordSalt is string && incoming().passwordSalt.size() >= 8 && incoming().passwordSalt.size() <= 64
+        && incoming().pinHash is string && incoming().pinHash.size() >= 16 && incoming().pinHash.size() <= 128
+        && incoming().pinSalt is string && incoming().pinSalt.size() >= 8 && incoming().pinSalt.size() <= 64
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

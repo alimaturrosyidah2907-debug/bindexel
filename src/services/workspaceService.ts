@@ -17,6 +17,8 @@ import type {
   CalendarEvent,
   CustomRitual,
   DreamItem,
+  FinanceBudget,
+  FinanceTransaction,
   HabitCalendar,
   InboxMessage,
   JournalPage,
@@ -82,6 +84,8 @@ export function loadLocalWorkspace(): WorkspaceState {
       customRituals: Array.isArray(parsed.customRituals) ? parsed.customRituals : [],
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
       alarms: Array.isArray(parsed.alarms) ? parsed.alarms : [],
+      financeTransactions: Array.isArray(parsed.financeTransactions) ? parsed.financeTransactions : [],
+      financeBudgets: Array.isArray(parsed.financeBudgets) ? parsed.financeBudgets : [],
       inbox: Array.isArray(parsed.inbox) ? parsed.inbox : [],
       leagueEntries: Array.isArray(parsed.leagueEntries) ? parsed.leagueEntries : [],
       systemConfig: parsed.systemConfig || empty.systemConfig,
@@ -136,6 +140,14 @@ export async function loadOrCreateCloudUser(
       birthDate: '',
       mbtiType: 'INFP',
       loveLanguage: [],
+      hateLanguage: [],
+      temperament: '',
+      intelligenceType: '',
+      chronotype: '',
+      stressResponse: '',
+      enneagramType: '',
+      journalReminderEnabled: false,
+      journalReminderTime: '20:30',
       coreValues: [],
       energyLevel: 75,
       energyNote: '',
@@ -200,6 +212,15 @@ export async function loadOrCreateCloudUser(
     birthDate: data.birthDate || '',
     mbtiType: data.mbtiType || 'INFP',
     loveLanguage: Array.isArray(data.loveLanguage) ? data.loveLanguage : [],
+    hateLanguage: Array.isArray(data.hateLanguage) ? data.hateLanguage : [],
+    temperament: data.temperament || '',
+    intelligenceType: data.intelligenceType || '',
+    chronotype: data.chronotype || '',
+    stressResponse: data.stressResponse || '',
+    enneagramType: data.enneagramType || '',
+    personalitySyncedAtMs: typeof data.personalitySyncedAtMs === 'number' ? data.personalitySyncedAtMs : undefined,
+    journalReminderEnabled: Boolean(data.journalReminderEnabled),
+    journalReminderTime: data.journalReminderTime || '20:30',
     coreValues: Array.isArray(data.coreValues) ? data.coreValues : [],
     energyLevel: typeof data.energyLevel === 'number' ? data.energyLevel : 75,
     energyNote: data.energyNote || '',
@@ -236,6 +257,8 @@ export async function loadOrCreateCloudUser(
     ritualSnap,
     eventsSnap,
     alarmsSnap,
+    financeTxSnap,
+    financeBudgetSnap,
     inboxSnap,
   ] = await Promise.all([
     getDocs(collection(db, `users/${uid}/trackerLogs`)).catch((e) =>
@@ -264,6 +287,12 @@ export async function loadOrCreateCloudUser(
     ),
     getDocs(collection(db, `users/${uid}/alarms`)).catch((e) =>
       handleFirestoreError(e, OperationType.LIST, `users/${uid}/alarms`)
+    ),
+    getDocs(collection(db, `users/${uid}/financeTransactions`)).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, `users/${uid}/financeTransactions`)
+    ),
+    getDocs(collection(db, `users/${uid}/financeBudgets`)).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, `users/${uid}/financeBudgets`)
     ),
     getDocs(collection(db, `users/${uid}/inbox`)).catch((e) =>
       handleFirestoreError(e, OperationType.LIST, `users/${uid}/inbox`)
@@ -443,6 +472,41 @@ export async function loadOrCreateCloudUser(
     });
   });
 
+  const knownFinanceTx = getKnownSet(uid, 'financeTransactions');
+  knownFinanceTx.clear();
+  const financeTransactions: FinanceTransaction[] = [];
+  financeTxSnap.forEach((d) => {
+    knownFinanceTx.add(d.id);
+    const val = d.data();
+    financeTransactions.push({
+      id: d.id,
+      type: val.type === 'income' ? 'income' : 'expense',
+      amount: typeof val.amount === 'number' ? val.amount : 0,
+      category: val.category || 'Lainnya',
+      wallet: val.wallet || 'Tunai',
+      title: val.title || 'Transaksi',
+      date: val.date || '',
+      note: val.note,
+      deletedAt: val.deletedAt,
+      createdAtMs: val.createdAt?.toMillis ? val.createdAt.toMillis() : Date.now(),
+    });
+  });
+
+  const knownFinanceBudgets = getKnownSet(uid, 'financeBudgets');
+  knownFinanceBudgets.clear();
+  const financeBudgets: FinanceBudget[] = [];
+  financeBudgetSnap.forEach((d) => {
+    knownFinanceBudgets.add(d.id);
+    const val = d.data();
+    financeBudgets.push({
+      id: d.id,
+      category: val.category || 'Lainnya',
+      limitAmount: typeof val.limitAmount === 'number' ? val.limitAmount : 0,
+      monthKey: val.monthKey || '',
+      createdAtMs: val.createdAt?.toMillis ? val.createdAt.toMillis() : Date.now(),
+    });
+  });
+
   const inbox: InboxMessage[] = [];
   inboxSnap.forEach((d) => {
     const val = d.data();
@@ -469,6 +533,8 @@ export async function loadOrCreateCloudUser(
     customRituals,
     calendarEvents,
     alarms,
+    financeTransactions,
+    financeBudgets,
     inbox,
     leagueEntries: profile.nickname
       ? [
@@ -498,6 +564,15 @@ export async function syncWorkspaceToCloud(uid: string, state: WorkspaceState): 
     birthDate: (profile.birthDate || '').slice(0, 20),
     mbtiType: (profile.mbtiType || 'INFP').slice(0, 8),
     loveLanguage: profile.loveLanguage.slice(0, 5),
+    hateLanguage: (profile.hateLanguage || []).slice(0, 8),
+    temperament: (profile.temperament || '').slice(0, 24),
+    intelligenceType: (profile.intelligenceType || '').slice(0, 40),
+    chronotype: (profile.chronotype || '').slice(0, 64),
+    stressResponse: (profile.stressResponse || '').slice(0, 64),
+    enneagramType: (profile.enneagramType || '').slice(0, 64),
+    ...(typeof profile.personalitySyncedAtMs === 'number' ? {personalitySyncedAtMs: profile.personalitySyncedAtMs} : {}),
+    journalReminderEnabled: Boolean(profile.journalReminderEnabled),
+    journalReminderTime: (profile.journalReminderTime || '20:30').slice(0, 10),
     coreValues: profile.coreValues.slice(0, 5),
     energyLevel: Math.max(0, Math.min(100, profile.energyLevel)),
     energyNote: (profile.energyNote || '').slice(0, 280),
@@ -710,6 +785,27 @@ export async function syncWorkspaceToCloud(uid: string, state: WorkspaceState): 
     ...(a.linkedItemId ? {linkedItemId: a.linkedItemId.slice(0, 128)} : isNew ? {} : {linkedItemId: deleteField()}),
     ...(a.linkedLabel ? {linkedLabel: a.linkedLabel.slice(0, 120)} : isNew ? {} : {linkedLabel: deleteField()}),
     ...(a.lastTriggeredKey ? {lastTriggeredKey: a.lastTriggeredKey.slice(0, 30)} : isNew ? {} : {lastTriggeredKey: deleteField()}),
+  }));
+
+  // 10. Finance Transactions
+  enqueueCollectionSync('financeTransactions', state.financeTransactions || [], (tx, isNew) => ({
+    uid,
+    type: tx.type === 'income' ? 'income' : 'expense',
+    amount: Math.max(1, Math.min(100000000000, Math.round(tx.amount || 1))),
+    category: (tx.category || 'Lainnya').slice(0, 60),
+    wallet: (tx.wallet || 'Tunai').slice(0, 40),
+    title: (tx.title || 'Transaksi').slice(0, 120),
+    date: (tx.date || '').slice(0, 20),
+    ...(tx.note ? {note: tx.note.slice(0, 300)} : isNew ? {} : {note: deleteField()}),
+    ...(tx.deletedAt ? {deletedAt: tx.deletedAt.slice(0, 40)} : isNew ? {} : {deletedAt: deleteField()}),
+  }));
+
+  // 11. Finance Budgets
+  enqueueCollectionSync('financeBudgets', state.financeBudgets || [], (b) => ({
+    uid,
+    category: (b.category || 'Lainnya').slice(0, 60),
+    limitAmount: Math.max(1, Math.min(100000000000, Math.round(b.limitAmount || 1))),
+    monthKey: (b.monthKey || '').slice(0, 20),
   }));
 
   // Commit in chunks of 400

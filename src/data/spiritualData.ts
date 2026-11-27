@@ -305,3 +305,239 @@ export function getSpecialCalendarMarkers(dateStr: string): {
 
   return {balinese, lunar, pantangPuasa};
 }
+
+export const HATE_LANGUAGE_OPTIONS = [
+  'Komentar Pedas & Kritikan Tajam',
+  'Diabaikan / Tidak Didengar',
+  'Janji yang Diingkari',
+  'Keterlambatan & Ketidakpastian',
+  'Kontrol Berlebihan / Micromanage',
+  'Nada Kasar & Sikap Defensif',
+];
+
+export interface TemperamentProfile {
+  id: 'Koleris' | 'Sanguinis' | 'Melankolis' | 'Plegmatis';
+  title: string;
+  element: string;
+  traits: string[];
+  blindSpot: string;
+  balanceTip: string;
+}
+
+export const TEMPERAMENT_PROFILES: TemperamentProfile[] = [
+  {
+    id: 'Koleris',
+    title: 'Koleris (Penggerak & Pemimpin)',
+    element: 'Api',
+    traits: ['Tegas, cepat mengambil keputusan', 'Berorientasi hasil dan target', 'Berani menghadapi tantangan'],
+    blindSpot: 'Rentan tidak sabar pada ritme orang lain dan memaksakan diri saat lelah.',
+    balanceTip: 'Jadwalkan jeda napas sadar 5 menit di sela target besar.',
+  },
+  {
+    id: 'Sanguinis',
+    title: 'Sanguinis (Ekspresif & Hangat)',
+    element: 'Udara',
+    traits: ['Antusias, ramah, dan optimis', 'Cepat membangun keakraban', 'Kaya ide spontan'],
+    blindSpot: 'Mudah terdistraksi dan menunda tugas administratif yang detail.',
+    balanceTip: 'Gunakan blok waktu 25 menit dan checklist maksimal 3 prioritas harian.',
+  },
+  {
+    id: 'Melankolis',
+    title: 'Melankolis (Analitis & Mendalam)',
+    element: 'Tanah',
+    traits: ['Teliti, terstruktur, dan perfeksionis', 'Peka terhadap kualitas dan makna', 'Perencana yang matang'],
+    blindSpot: 'Cenderung overthinking dan terlalu keras mengevaluasi kesalahan kecil.',
+    balanceTip: 'Terapkan standar "cukup baik untuk melangkah" dan catat 3 syukur setiap malam.',
+  },
+  {
+    id: 'Plegmatis',
+    title: 'Plegmatis (Tenang & Harmonis)',
+    element: 'Air',
+    traits: ['Sabar, stabil, dan pendengar baik', 'Menjaga kedamaian lingkungan', 'Konsisten dalam rutinitas'],
+    blindSpot: 'Menghindari konflik penting dan sulit berkata tidak.',
+    balanceTip: 'Latih menetapkan batas sehat dengan kalimat singkat yang jelas.',
+  },
+];
+
+export interface IntelligenceProfile {
+  id: string;
+  label: string;
+  summary: string;
+}
+
+export const INTELLIGENCE_PROFILES: IntelligenceProfile[] = [
+  {id: 'Linguistik', label: 'Kecerdasan Linguistik (Verbal)', summary: 'Kuat dalam merangkai kata, menulis jurnal reflektif, dan menyampaikan gagasan.'},
+  {id: 'Logis-Matematis', label: 'Kecerdasan Logis-Matematis', summary: 'Peka terhadap pola data, analisis sebab-akibat, dan perencanaan finansial.'},
+  {id: 'Visual-Spasial', label: 'Kecerdasan Visual-Spasial', summary: 'Berpikir lewat komposisi warna, tata letak estetis, dan visualisasi mimpi.'},
+  {id: 'Musikal-Ritmis', label: 'Kecerdasan Musikal-Ritmis', summary: 'Sensitif terhadap harmoni nada, ritme kerja, dan suasana audio lo-fi.'},
+  {id: 'Kinestetik', label: 'Kecerdasan Kinestetik-Tubuh', summary: 'Belajar paling efektif lewat praktik langsung, gerakan fisik, dan olahraga.'},
+  {id: 'Interpersonal', label: 'Kecerdasan Interpersonal', summary: 'Unggul dalam membaca empati sosial, kolaborasi, dan komunikasi antarpribadi.'},
+  {id: 'Intrapersonal', label: 'Kecerdasan Intrapersonal', summary: 'Memiliki kesadaran diri tajam, refleksi batin kuat, dan kemandirian emosional.'},
+  {id: 'Naturalis', label: 'Kecerdasan Naturalis', summary: 'Selaras dengan ritme alam, ketenangan lingkungan hijau, dan keseimbangan biologis.'},
+];
+
+export const CHRONOTYPE_OPTIONS = [
+  'Morning Lark (Puncak fokus pagi hari)',
+  'Midday Bear (Stabil mengikuti jam matahari)',
+  'Night Owl (Kreatif & fokus di malam hari)',
+  'Flexible Dolphin (Ritme ringan & dinamis)',
+];
+
+export const STRESS_RESPONSE_OPTIONS = [
+  'Fight (Langsung memecahkan masalah cepat)',
+  'Flight (Menghindar & menyibukkan diri)',
+  'Freeze (Diam, overthinking & butuh ruang hening)',
+  'Fawn (Mengutamakan ketenangan orang lain dulu)',
+];
+
+export const ENNEAGRAM_OPTIONS = [
+  'Tipe 1 — The Reformer (Idealis & Berprinsip)',
+  'Tipe 2 — The Helper (Penyayang & Suportif)',
+  'Tipe 3 — The Achiever (Ambisius & Adaptif)',
+  'Tipe 4 — The Individualist (Autentik & Mendalam)',
+  'Tipe 5 — The Investigator (Analitis & Mandiri)',
+  'Tipe 6 — The Loyalist (Waspada & Setia)',
+  'Tipe 7 — The Enthusiast (Spontan & Optimis)',
+  'Tipe 8 — The Challenger (Tegas & Pelindung)',
+  'Tipe 9 — The Peacemaker (Tenang & Penerima)',
+];
+
+export const LIFE_PATH_INSIGHTS: Record<number, {title: string; meaning: string}> = {
+  1: {title: 'Sang Pelopor Mandiri', meaning: 'Membawa dorongan inovasi, keberanian memulai langkah baru, dan kepemimpinan pribadi.'},
+  2: {title: 'Penjaga Harmoni & Empati', meaning: 'Peka pada keseimbangan relasi, diplomasi lembut, dan keutuhan kerja sama.'},
+  3: {title: 'Ekspresi & Kreativitas', meaning: 'Memancarkan komunikasi hangat, imajinasi visual, dan semangat optimis.'},
+  4: {title: 'Arsitek Keteraturan', meaning: 'Membangun fondasi hidup lewat disiplin, ketekunan jangka panjang, dan keandalan.'},
+  5: {title: 'Penjelajah Kebebasan', meaning: 'Dinamis, mudah beradaptasi pada perubahan, dan terus belajar dari pengalaman baru.'},
+  6: {title: 'Pengayom & Tanggung Jawab', meaning: 'Menjunjung kepedulian keluarga, rasa aman, dan pengabdian yang tulus.'},
+  7: {title: 'Pemikir & Pencari Makna', meaning: 'Memiliki intuisi analitis mendalam dan kebutuhan ruang hening untuk refleksi.'},
+  8: {title: 'Eksekutor & Kemakmuran', meaning: 'Terarah pada pencapaian nyata, pengelolaan sumber daya, dan ketahanan mental.'},
+  9: {title: 'Humanis & Kebijaksanaan', meaning: 'Berjiwa luas, inklusif, dan terdorong memberi dampak positif bagi sekitar.'},
+  11: {title: 'Master Intuisi & Inspirasi', meaning: 'Kepekaan batin tinggi yang memadukan visi ideal dengan ketenangan spiritual.'},
+  22: {title: 'Master Pembangun Visi', meaning: 'Mampu mengubah gagasan besar menjadi sistem nyata yang berdampak luas.'},
+  33: {title: 'Master Pengasuh & Pengajar', meaning: 'Menggabungkan kebijaksanaan empatik dan keteladanan penuh ketulusan.'},
+};
+
+export const FINANCE_INCOME_CATEGORIES = [
+  'Gaji & Honor',
+  'Usaha & Freelance',
+  'Bonus & Hadiah',
+  'Investasi & Dividen',
+  'Pengembalian Dana',
+  'Lainnya',
+];
+
+export const FINANCE_EXPENSE_CATEGORIES = [
+  'Makan & Minum',
+  'Transportasi',
+  'Tagihan & Utilitas',
+  'Belanja Harian',
+  'Kesehatan & Perawatan',
+  'Pendidikan & Buku',
+  'Hiburan & Hobi',
+  'Sedekah & Sosial',
+  'Cicilan & Lainnya',
+];
+
+export const FINANCE_WALLETS = ['Tunai', 'Rekening Bank', 'E-Wallet', 'Tabungan'];
+
+export interface CombinedPersonalitySynthesis {
+  headline: string;
+  narrative: string;
+  strengthHighlights: string[];
+  relationalNotes: string[];
+  growthCompass: string[];
+}
+
+export function synthesizePersonalityProfile(input: {
+  displayName: string;
+  age: number | null;
+  birthDate: string;
+  zodiac: string;
+  shio: string;
+  wetonLabel: string;
+  neptu: number;
+  lifePathNumber: number | null;
+  mbtiType: string;
+  temperament?: string;
+  intelligenceType?: string;
+  enneagramType?: string;
+  chronotype?: string;
+  stressResponse?: string;
+  loveLanguage: string[];
+  hateLanguage: string[];
+  coreValues: string[];
+}): CombinedPersonalitySynthesis {
+  const mbti = MBTI_PROFILES[input.mbtiType] || MBTI_PROFILES.INFP;
+  const temp = TEMPERAMENT_PROFILES.find((t) => t.id === input.temperament) || null;
+  const intel = INTELLIGENCE_PROFILES.find((i) => i.id === input.intelligenceType) || null;
+  const lifeInfo = input.lifePathNumber ? LIFE_PATH_INSIGHTS[input.lifePathNumber] : null;
+  const name = input.displayName || 'Kamu';
+  const ageText = input.age !== null ? `${input.age} tahun` : 'usia belum diisi';
+
+  const headline = [
+    `${mbti.code} (${mbti.title})`,
+    temp ? temp.id : null,
+    input.zodiac !== '-' ? input.zodiac : null,
+    input.shio !== '-' ? `Shio ${input.shio}` : null,
+    input.lifePathNumber ? `Life Path ${input.lifePathNumber}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const parts: string[] = [
+    `${name} (${ageText}${input.birthDate ? `, lahir ${input.birthDate}` : ''}) memadukan karakter kognitif ${mbti.code} yang ${mbti.strengths[0].toLowerCase()}${temp ? ` dengan energi ${temp.title} berelemen ${temp.element}` : ''}.`,
+  ];
+
+  if (input.zodiac !== '-' || input.shio !== '-' || input.wetonLabel !== '-') {
+    parts.push(
+      `Dari sisi ritme kelahiran, kombinasi ${input.zodiac !== '-' ? `Zodiak ${input.zodiac}` : 'zodiak'}, ${input.shio !== '-' ? `Shio ${input.shio}` : 'shio'}, serta ${input.wetonLabel !== '-' ? `Weton ${input.wetonLabel} (Neptu ${input.neptu})` : 'weton Jawa'} memberi warna keseimbangan antara intuisi dan langkah praktis.`
+    );
+  }
+
+  if (lifeInfo && input.lifePathNumber) {
+    parts.push(`Angka Life Path ${input.lifePathNumber} (${lifeInfo.title}) menegaskan arah hidup: ${lifeInfo.meaning}`);
+  }
+
+  if (intel || input.enneagramType) {
+    parts.push(
+      `Gaya berpikirnya ditopang oleh ${intel ? `${intel.label} (${intel.summary})` : 'kesadaran reflektif'}${input.enneagramType ? ` dan motivasi inti ${input.enneagramType}` : ''}.`
+    );
+  }
+
+  const strengthHighlights = [
+    ...mbti.strengths.slice(0, 2),
+    ...(temp ? temp.traits.slice(0, 2) : []),
+    ...(input.coreValues.length > 0 ? [`Menjunjung nilai inti: ${input.coreValues.join(', ')}`] : []),
+  ];
+
+  const relationalNotes: string[] = [];
+  if (input.loveLanguage.length > 0) {
+    relationalNotes.push(`Merasa paling dihargai melalui: ${input.loveLanguage.join(', ')}.`);
+  } else {
+    relationalNotes.push('Pilih Love Language agar peta kebutuhan afeksi lebih akurat.');
+  }
+  if (input.hateLanguage.length > 0) {
+    relationalNotes.push(`Batas kepekaan (Hate Language): mudah terkuras oleh ${input.hateLanguage.join(', ')}.`);
+  } else {
+    relationalNotes.push('Tambahkan Hate Language untuk memetakan pemicu kelelahan relasional.');
+  }
+  if (input.stressResponse) {
+    relationalNotes.push(`Pola respons stres alami: ${input.stressResponse}.`);
+  }
+
+  const growthCompass: string[] = [
+    mbti.blindSpots[0],
+    ...(temp ? [temp.balanceTip] : []),
+    ...(input.chronotype ? [`Selaraskan jadwal fokus utama dengan ritme ${input.chronotype}.`] : []),
+    mbti.stressRelief[0],
+  ];
+
+  return {
+    headline,
+    narrative: parts.join(' '),
+    strengthHighlights,
+    relationalNotes,
+    growthCompass,
+  };
+}
+

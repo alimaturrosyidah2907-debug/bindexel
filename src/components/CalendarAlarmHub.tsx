@@ -34,9 +34,11 @@ interface CalendarAlarmHubProps {
   onSelectDate: (date: string) => void;
   onSetCalendarEvents: (events: CalendarEvent[]) => void;
   onSetAlarms: (alarms: AlarmItem[]) => void;
+  onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
   onNavigateModule: (tab: MainTabId) => void;
   onSoftDeleteToast: (label: string, undo: () => void) => void;
   onNotify: (msg: string) => void;
+  onTestTopNotification?: () => void;
   prefillModule?: LinkedModuleId | null;
   prefillLabel?: string | null;
 }
@@ -61,6 +63,7 @@ const MODULE_LABELS: Record<LinkedModuleId, string> = {
   dashboard: 'Dashboard Analitik',
   calendar: 'Kalender & Alarm',
   trackers: 'Trackers & Habit',
+  finance: 'Manajemen Keuangan',
   scrapbook: 'Scrapbook Jurnal',
   spiritual: 'Ibadah & Spiritual',
   self_discovery: 'Kenali Diri & Dream Board',
@@ -108,9 +111,11 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
   onSelectDate,
   onSetCalendarEvents,
   onSetAlarms,
+  onUpdateProfile,
   onNavigateModule,
   onSoftDeleteToast,
   onNotify,
+  onTestTopNotification,
   prefillModule,
   prefillLabel,
 }) => {
@@ -135,6 +140,7 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
   const [evCategory, setEvCategory] = useState<CalendarEvent['category']>('reminder');
   const [evLinkedModule, setEvLinkedModule] = useState<LinkedModuleId>(prefillModule || 'trackers');
   const [evLinkedItemId, setEvLinkedItemId] = useState('');
+  const [evReminderBefore, setEvReminderBefore] = useState<number>(0);
   const [evNote, setEvNote] = useState('');
 
   // Alarm Form State (Create + Edit)
@@ -254,6 +260,7 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
     setEvCategory('reminder');
     setEvLinkedModule('trackers');
     setEvLinkedItemId('');
+    setEvReminderBefore(0);
     setEvNote('');
   };
 
@@ -275,6 +282,7 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
                 linkedModule: chosenLink ? chosenLink.module : evLinkedModule,
                 linkedItemId: chosenLink?.id,
                 linkedLabel: chosenLink?.label,
+                reminderMinutesBefore: evReminderBefore,
                 note: evNote.trim() || undefined,
               }
             : ev
@@ -291,6 +299,7 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
         linkedModule: chosenLink ? chosenLink.module : evLinkedModule,
         linkedItemId: chosenLink?.id,
         linkedLabel: chosenLink?.label,
+        reminderMinutesBefore: evReminderBefore,
         note: evNote.trim() || undefined,
         completed: false,
         createdAtMs: Date.now(),
@@ -311,6 +320,7 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
     setEvCategory(ev.category);
     setEvLinkedModule(ev.linkedModule || 'trackers');
     setEvLinkedItemId(ev.linkedItemId || '');
+    setEvReminderBefore(ev.reminderMinutesBefore ?? 0);
     setEvNote(ev.note || '');
   };
 
@@ -434,6 +444,16 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
           >
             Hari Ini ({todayKey})
           </button>
+          {onTestTopNotification && (
+            <button
+              type="button"
+              onClick={onTestTopNotification}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold hover:border-[var(--primary)]"
+            >
+              <Bell className="w-3.5 h-3.5 text-[var(--primary)]" />
+              Tes Notif Atas
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleRequestNotificationPermission()}
@@ -445,8 +465,56 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
           >
             <BellRing className="w-3.5 h-3.5" />
             {notifPermission === 'granted'
-              ? 'Notifikasi Browser Aktif'
-              : 'Aktifkan Notifikasi Browser'}
+              ? 'Notifikasi Bawaan Aktif'
+              : 'Aktifkan Notifikasi Bawaan'}
+          </button>
+        </div>
+      </section>
+
+      {/* Daily Journaling Reminder Bar */}
+      <section className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
+            <BellRing className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold">Pengingat Journaling Harian Otomatis</h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Mengirim notifikasi bawaan perangkat &amp; banner pengingat di bagian atas layar setiap hari agar konsisten mengisi jurnal &amp; tracker.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <input
+            type="time"
+            aria-label="Jam pengingat journaling harian"
+            value={workspace.profile.journalReminderTime || '20:30'}
+            onChange={(e) => onUpdateProfile({journalReminderTime: e.target.value})}
+            className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
+          />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(workspace.profile.journalReminderEnabled)}
+            onClick={() => {
+              const next = !workspace.profile.journalReminderEnabled;
+              onUpdateProfile({
+                journalReminderEnabled: next,
+                journalReminderTime: workspace.profile.journalReminderTime || '20:30',
+              });
+              onNotify(
+                next
+                  ? `Pengingat Journaling harian aktif setiap pukul ${workspace.profile.journalReminderTime || '20:30'}`
+                  : 'Pengingat Journaling harian dimatikan'
+              );
+            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+              workspace.profile.journalReminderEnabled
+                ? 'bg-[var(--primary)] text-white'
+                : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+            }`}
+          >
+            {workspace.profile.journalReminderEnabled ? 'Pengingat Aktif' : 'Aktifkan'}
           </button>
         </div>
       </section>
@@ -790,13 +858,27 @@ export const CalendarAlarmHub: React.FC<CalendarAlarmHubProps> = ({
                 </select>
               </div>
 
-              <input
-                type="text"
-                value={evNote}
-                onChange={(e) => setEvNote(e.target.value)}
-                placeholder="Catatan singkat (opsional)..."
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={evReminderBefore}
+                  onChange={(e) => setEvReminderBefore(Number(e.target.value))}
+                  aria-label="Waktu notifikasi pengingat"
+                  className="px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                >
+                  <option value={0}>Notif tepat pada jamnya</option>
+                  <option value={5}>Notif 5 menit sebelumnya</option>
+                  <option value={10}>Notif 10 menit sebelumnya</option>
+                  <option value={15}>Notif 15 menit sebelumnya</option>
+                  <option value={30}>Notif 30 menit sebelumnya</option>
+                </select>
+                <input
+                  type="text"
+                  value={evNote}
+                  onChange={(e) => setEvNote(e.target.value)}
+                  placeholder="Catatan singkat (opsional)..."
+                  className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                />
+              </div>
 
               <button
                 type="submit"

@@ -4,23 +4,32 @@ import {
   Bookmark,
   CheckCircle2,
   CircleDot,
+  Coffee,
   Download,
   Eraser,
   Eye,
+  Flower2,
   Frame,
   Highlighter,
   Image as ImageIcon,
+  Leaf,
   Lock,
+  MessageSquareQuote,
   Mic,
   MicOff,
+  Moon,
   Pen,
   Pipette,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   Sparkles,
+  Stamp,
   Star,
   Sticker,
+  StickyNote,
+  Table2,
   Trash2,
   Type,
   Unlock,
@@ -39,7 +48,9 @@ import {
   compressImageToWebP,
   decryptSecretText,
   encryptSecretText,
+  fileToDataUrl,
   hashPin,
+  removeImageBackground,
 } from '../utils/crypto';
 
 interface ScrapbookCanvasProps {
@@ -63,11 +74,22 @@ const TEMPLATE_PROMPTS: Record<JournalTemplate, string> = {
 type VectorStickerId =
   | 'washi-blue'
   | 'washi-mint'
+  | 'washi-grid'
+  | 'washi-lavender'
   | 'star-vector'
+  | 'moon-crescent'
+  | 'sparkle-trio'
   | 'bookmark-ribbon'
   | 'focus-seal'
   | 'check-badge'
-  | 'minimal-frame';
+  | 'minimal-frame'
+  | 'botanical-leaf'
+  | 'flower-bloom'
+  | 'coffee-cup'
+  | 'postage-stamp'
+  | 'polaroid-tape'
+  | 'quote-bubble'
+  | 'checklist-note';
 
 const STICKER_PACK: Array<{
   id: VectorStickerId;
@@ -76,12 +98,37 @@ const STICKER_PACK: Array<{
 }> = [
   {id: 'washi-blue', label: 'Washi Blue', accent: '#60A5FA'},
   {id: 'washi-mint', label: 'Washi Mint', accent: '#34D399'},
-  {id: 'star-vector', label: 'Star Vector', accent: '#F59E0B'},
+  {id: 'washi-grid', label: 'Washi Grid', accent: '#2563EB'},
+  {id: 'washi-lavender', label: 'Washi Sky', accent: '#818CF8'},
+  {id: 'star-vector', label: 'Star Gold', accent: '#F59E0B'},
+  {id: 'moon-crescent', label: 'Crescent Moon', accent: '#38BDF8'},
+  {id: 'sparkle-trio', label: 'Sparkle Trio', accent: '#0EA5E9'},
   {id: 'bookmark-ribbon', label: 'Bookmark', accent: '#2563EB'},
-  {id: 'focus-seal', label: 'Focus Seal', accent: '#0EA5E9'},
+  {id: 'focus-seal', label: 'Focus Seal', accent: '#0284C7'},
   {id: 'check-badge', label: 'Done Badge', accent: '#10B981'},
   {id: 'minimal-frame', label: 'Card Frame', accent: '#64748B'},
+  {id: 'botanical-leaf', label: 'Daun Estetik', accent: '#10B981'},
+  {id: 'flower-bloom', label: 'Bunga Pastel', accent: '#60A5FA'},
+  {id: 'coffee-cup', label: 'Kopi Hangat', accent: '#92400E'},
+  {id: 'postage-stamp', label: 'Prangko Pos', accent: '#1D4ED8'},
+  {id: 'polaroid-tape', label: 'Sudut Polaroid', accent: '#94A3B8'},
+  {id: 'quote-bubble', label: 'Gelembung Kutipan', accent: '#0EA5E9'},
+  {id: 'checklist-note', label: 'Memo Checklist', accent: '#2563EB'},
 ];
+
+interface CustomTableConfig {
+  title: string;
+  rows: number;
+  cols: number;
+  accent: string;
+  cells: string[][];
+}
+
+function createDefaultTableCells(rows: number, cols: number): string[][] {
+  return Array.from({length: rows}, (_, r) =>
+    Array.from({length: cols}, (_, c) => (r === 0 ? `Kolom ${c + 1}` : ''))
+  );
+}
 
 export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   workspace,
@@ -124,6 +171,24 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const [secretActionPin, setSecretActionPin] = useState('');
   const [secretActionErr, setSecretActionErr] = useState('');
   const [textEditModal, setTextEditModal] = useState<{node: Konva.Text; value: string} | null>(null);
+
+  // Custom Table Modal State
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [editingTableGroup, setEditingTableGroup] = useState<Konva.Group | null>(null);
+  const [tableConfig, setTableConfig] = useState<CustomTableConfig>({
+    title: 'Jadwal / Rencana',
+    rows: 4,
+    cols: 3,
+    accent: '#2563EB',
+    cells: createDefaultTableCells(4, 3),
+  });
+
+  // Background Remover Modal State
+  const [bgModalOpen, setBgModalOpen] = useState(false);
+  const [bgSourceDataUrl, setBgSourceDataUrl] = useState('');
+  const [bgResultDataUrl, setBgResultDataUrl] = useState('');
+  const [bgTolerance, setBgTolerance] = useState(36);
+  const [bgProcessing, setBgProcessing] = useState(false);
 
   // Konva refs
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +286,26 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
           const children = [...parsed.getChildren()];
           children.forEach((child: Konva.Node) => {
             child.draggable(!layerLocked && editMode);
+            if (child instanceof Konva.Text) {
+              child.on('dblclick dbltap', () => {
+                setTextEditModal({node: child, value: child.text()});
+              });
+            }
+            if (child instanceof Konva.Group && child.name() === 'bindexel-table') {
+              child.on('dblclick dbltap', () => {
+                const rawMeta = child.getAttr('tableMeta');
+                if (typeof rawMeta === 'string') {
+                  try {
+                    const meta = JSON.parse(rawMeta) as CustomTableConfig;
+                    setEditingTableGroup(child);
+                    setTableConfig(meta);
+                    setTableModalOpen(true);
+                  } catch {
+                    // Ignore malformed meta
+                  }
+                }
+              });
+            }
             drawLayer.add(child as Konva.Shape | Konva.Group);
           });
         }
@@ -426,8 +511,24 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     const baseX = 90 + Math.random() * 180;
     const baseY = 50 + Math.random() * 120;
 
-    if (stickerId === 'washi-blue' || stickerId === 'washi-mint') {
-      const isBlue = stickerId === 'washi-blue';
+    if (
+      stickerId === 'washi-blue' ||
+      stickerId === 'washi-mint' ||
+      stickerId === 'washi-grid' ||
+      stickerId === 'washi-lavender'
+    ) {
+      const fillMap: Record<string, string> = {
+        'washi-blue': '#93C5FD',
+        'washi-mint': '#A7F3D0',
+        'washi-grid': '#DBEAFE',
+        'washi-lavender': '#C7D2FE',
+      };
+      const labelMap: Record<string, string> = {
+        'washi-blue': 'WASHI // BINDEXEL',
+        'washi-mint': 'MINT // JOURNAL',
+        'washi-grid': 'GRID // ESTETIK',
+        'washi-lavender': 'SKY // SERENE',
+      };
       const grp = new Konva.Group({
         x: baseX,
         y: baseY,
@@ -436,17 +537,18 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       });
       grp.add(
         new Konva.Rect({
-          width: 136,
+          width: 146,
           height: 26,
-          fill: isBlue ? '#93C5FD' : '#A7F3D0',
-          opacity: 0.82,
+          fill: fillMap[stickerId],
+          opacity: 0.86,
           cornerRadius: 3,
+          ...(stickerId === 'washi-grid' ? {stroke: '#3B82F6', strokeWidth: 1, dash: [4, 2]} : {}),
         })
       );
       grp.add(
         new Konva.Text({
-          text: isBlue ? 'WASHI // BINDEXEL' : 'MINT // JOURNAL',
-          width: 136,
+          text: labelMap[stickerId],
+          width: 146,
           height: 26,
           align: 'center',
           verticalAlign: 'middle',
@@ -471,6 +573,23 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         draggable: !layerLocked,
       });
       drawLayerRef.current.add(star);
+    } else if (stickerId === 'moon-crescent') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(
+        new Konva.Path({
+          data: 'M 34 6 A 24 24 0 1 0 54 42 A 19 19 0 1 1 34 6 Z',
+          fill: '#38BDF8',
+          stroke: '#0284C7',
+          strokeWidth: 1.5,
+        })
+      );
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'sparkle-trio') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(new Konva.Star({x: 24, y: 24, numPoints: 4, innerRadius: 5, outerRadius: 18, fill: '#38BDF8'}));
+      grp.add(new Konva.Star({x: 48, y: 12, numPoints: 4, innerRadius: 3, outerRadius: 10, fill: '#2563EB'}));
+      grp.add(new Konva.Star({x: 46, y: 38, numPoints: 4, innerRadius: 2.5, outerRadius: 8, fill: '#FBBF24'}));
+      drawLayerRef.current.add(grp);
     } else if (stickerId === 'bookmark-ribbon') {
       const grp = new Konva.Group({
         x: baseX,
@@ -556,6 +675,65 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         })
       );
       drawLayerRef.current.add(grp);
+    } else if (stickerId === 'botanical-leaf') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(
+        new Konva.Path({
+          data: 'M 10 52 Q 6 14 48 6 Q 44 46 10 52 Z',
+          fill: '#6EE7B7',
+          stroke: '#059669',
+          strokeWidth: 1.8,
+        })
+      );
+      grp.add(new Konva.Line({points: [10, 52, 42, 12], stroke: '#047857', strokeWidth: 1.5}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'flower-bloom') {
+      const grp = new Konva.Group({x: baseX + 28, y: baseY + 28, draggable: !layerLocked});
+      for (let i = 0; i < 6; i++) {
+        const angle = (i * Math.PI) / 3;
+        grp.add(
+          new Konva.Circle({
+            x: Math.cos(angle) * 14,
+            y: Math.sin(angle) * 14,
+            radius: 10,
+            fill: '#BFDBFE',
+            stroke: '#3B82F6',
+            strokeWidth: 1.2,
+          })
+        );
+      }
+      grp.add(new Konva.Circle({radius: 8, fill: '#FBBF24', stroke: '#D97706', strokeWidth: 1.2}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'coffee-cup') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(new Konva.Rect({x: 6, y: 18, width: 42, height: 34, cornerRadius: 8, fill: '#FDE68A', stroke: '#92400E', strokeWidth: 2}));
+      grp.add(new Konva.Circle({x: 50, y: 34, radius: 7, stroke: '#92400E', strokeWidth: 2}));
+      grp.add(new Konva.Line({points: [16, 12, 19, 4], stroke: '#64748B', strokeWidth: 1.5, lineCap: 'round'}));
+      grp.add(new Konva.Line({points: [28, 12, 31, 4], stroke: '#64748B', strokeWidth: 1.5, lineCap: 'round'}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'postage-stamp') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(new Konva.Rect({width: 82, height: 96, fill: '#EFF6FF', stroke: '#1D4ED8', strokeWidth: 2, dash: [4, 3], cornerRadius: 4}));
+      grp.add(new Konva.Rect({x: 8, y: 8, width: 66, height: 58, fill: '#DBEAFE', cornerRadius: 2}));
+      grp.add(new Konva.Text({x: 8, y: 72, width: 66, align: 'center', text: 'MEMORI', fontSize: 10, fontStyle: 'bold', fontFamily: 'Plus Jakarta Sans', fill: '#1E40AF'}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'polaroid-tape') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked, rotation: -18});
+      grp.add(new Konva.Rect({width: 72, height: 22, fill: '#CBD5E1', opacity: 0.78, stroke: '#64748B', strokeWidth: 1}));
+      grp.add(new Konva.Line({points: [8, 0, 12, 22], stroke: '#94A3B8', strokeWidth: 1}));
+      grp.add(new Konva.Line({points: [60, 0, 64, 22], stroke: '#94A3B8', strokeWidth: 1}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'quote-bubble') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(new Konva.Rect({width: 156, height: 54, cornerRadius: 12, fill: '#E0F2FE', stroke: '#0EA5E9', strokeWidth: 1.5}));
+      grp.add(new Konva.Text({x: 10, y: 12, width: 136, text: '"Hari ini cukup lakukan yang terbaik."', fontSize: 12, fontFamily: 'Caveat', fill: '#0369A1'}));
+      drawLayerRef.current.add(grp);
+    } else if (stickerId === 'checklist-note') {
+      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
+      grp.add(new Konva.Rect({width: 146, height: 96, cornerRadius: 8, fill: '#FEF9C3', stroke: '#EAB308', strokeWidth: 1.5}));
+      grp.add(new Konva.Text({x: 12, y: 10, text: 'TO-DO MINI', fontSize: 10, fontStyle: 'bold', fontFamily: 'Plus Jakarta Sans', fill: '#854D0E'}));
+      grp.add(new Konva.Text({x: 12, y: 30, text: '[ ] Target 1\n[ ] Target 2\n[ ] Syukur', fontSize: 12, fontFamily: 'Patrick Hand', fill: '#713F12', lineHeight: 1.35}));
+      drawLayerRef.current.add(grp);
     } else {
       const grp = new Konva.Group({
         x: baseX,
@@ -592,10 +770,119 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     persistKonvaJson();
   };
 
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !drawLayerRef.current) return;
-    const webpUrl = await compressImageToWebP(file);
+  const renderTableGroup = (cfg: CustomTableConfig, targetGroup?: Konva.Group | null) => {
+    if (!drawLayerRef.current) return;
+    const colW = 104;
+    const rowH = 30;
+    const titleH = cfg.title.trim() ? 26 : 0;
+    const totalW = cfg.cols * colW;
+    const totalH = titleH + cfg.rows * rowH;
+
+    const grp =
+      targetGroup ||
+      new Konva.Group({
+        x: 60,
+        y: 60,
+        draggable: !layerLocked,
+        name: 'bindexel-table',
+      });
+
+    if (targetGroup) {
+      targetGroup.destroyChildren();
+    }
+    grp.setAttr('tableMeta', JSON.stringify(cfg));
+
+    grp.add(
+      new Konva.Rect({
+        width: totalW,
+        height: totalH,
+        fill: '#FFFFFF',
+        stroke: cfg.accent,
+        strokeWidth: 1.5,
+        cornerRadius: 6,
+      })
+    );
+
+    if (titleH > 0) {
+      grp.add(
+        new Konva.Rect({
+          width: totalW,
+          height: titleH,
+          fill: cfg.accent,
+          cornerRadius: [6, 6, 0, 0],
+        })
+      );
+      grp.add(
+        new Konva.Text({
+          x: 8,
+          y: 0,
+          width: totalW - 16,
+          height: titleH,
+          verticalAlign: 'middle',
+          text: cfg.title,
+          fontSize: 11,
+          fontStyle: 'bold',
+          fontFamily: 'Plus Jakarta Sans',
+          fill: '#FFFFFF',
+        })
+      );
+    }
+
+    for (let r = 0; r < cfg.rows; r++) {
+      for (let c = 0; c < cfg.cols; c++) {
+        const cx = c * colW;
+        const cy = titleH + r * rowH;
+        const isHeader = r === 0;
+        grp.add(
+          new Konva.Rect({
+            x: cx,
+            y: cy,
+            width: colW,
+            height: rowH,
+            fill: isHeader ? '#EFF6FF' : r % 2 === 1 ? '#FFFFFF' : '#F8FAFC',
+            stroke: '#CBD5E1',
+            strokeWidth: 1,
+          })
+        );
+        grp.add(
+          new Konva.Text({
+            x: cx + 6,
+            y: cy,
+            width: colW - 12,
+            height: rowH,
+            verticalAlign: 'middle',
+            text: cfg.cells[r]?.[c] ?? '',
+            fontSize: 11,
+            fontStyle: isHeader ? 'bold' : 'normal',
+            fontFamily: 'Plus Jakarta Sans',
+            fill: isHeader ? '#1E3A8A' : '#0F172A',
+          })
+        );
+      }
+    }
+
+    if (!targetGroup) {
+      grp.on('dblclick dbltap', () => {
+        const rawMeta = grp.getAttr('tableMeta');
+        if (typeof rawMeta === 'string') {
+          try {
+            setEditingTableGroup(grp);
+            setTableConfig(JSON.parse(rawMeta) as CustomTableConfig);
+            setTableModalOpen(true);
+          } catch {
+            // Ignore
+          }
+        }
+      });
+      drawLayerRef.current.add(grp);
+    }
+    drawLayerRef.current.draw();
+    setTool('select');
+    persistKonvaJson();
+  };
+
+  const addImageDataUrlToCanvas = (imgUrl: string, usePolaroid: boolean) => {
+    if (!drawLayerRef.current) return;
     const imgObj = new window.Image();
     imgObj.onload = () => {
       if (!drawLayerRef.current) return;
@@ -608,7 +895,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         y: 60,
         draggable: !layerLocked,
       });
-      if (polaroidFrame) {
+      if (usePolaroid) {
         grp.add(
           new Konva.Rect({
             x: -10,
@@ -636,8 +923,43 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       setTool('select');
       persistKonvaJson();
     };
-    imgObj.src = webpUrl;
+    imgObj.src = imgUrl;
+  };
+
+  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !drawLayerRef.current) return;
+    const webpUrl = await compressImageToWebP(file);
+    addImageDataUrlToCanvas(webpUrl, polaroidFrame);
     e.target.value = '';
+  };
+
+  const handleStartBgRemoval = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setBgProcessing(true);
+    try {
+      const rawUrl = await fileToDataUrl(file);
+      setBgSourceDataUrl(rawUrl);
+      const cutUrl = await removeImageBackground(rawUrl, bgTolerance);
+      setBgResultDataUrl(cutUrl);
+      setBgModalOpen(true);
+    } finally {
+      setBgProcessing(false);
+    }
+  };
+
+  const handleRecomputeBgRemoval = async (nextTolerance: number) => {
+    setBgTolerance(nextTolerance);
+    if (!bgSourceDataUrl) return;
+    setBgProcessing(true);
+    try {
+      const cutUrl = await removeImageBackground(bgSourceDataUrl, nextTolerance);
+      setBgResultDataUrl(cutUrl);
+    } finally {
+      setBgProcessing(false);
+    }
   };
 
   const handleExportPng = () => {
@@ -1204,9 +1526,30 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                     >
                       <Type className="w-3.5 h-3.5" /> Teks
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTableGroup(null);
+                        setTableConfig({
+                          title: 'Jadwal / Rencana',
+                          rows: 4,
+                          cols: 3,
+                          accent: '#2563EB',
+                          cells: createDefaultTableCells(4, 3),
+                        });
+                        setTableModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)]"
+                    >
+                      <Table2 className="w-3.5 h-3.5 text-[var(--primary)]" /> Tabel Custom
+                    </button>
                     <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium cursor-pointer">
                       <ImageIcon className="w-3.5 h-3.5" /> Foto WebP
                       <input type="file" accept="image/*" onChange={(e) => void handleUploadImage(e)} className="hidden" />
+                    </label>
+                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium cursor-pointer hover:border-[var(--primary)]">
+                      <Scissors className="w-3.5 h-3.5 text-[var(--primary)]" /> Hapus BG Foto
+                      <input type="file" accept="image/*" onChange={(e) => void handleStartBgRemoval(e)} className="hidden" />
                     </label>
                     <button
                       type="button"
@@ -1271,33 +1614,46 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                   </div>
                 </div>
 
-                {/* Sticker & Washi Tape Drawer */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-[var(--text-muted)]">Elemen Vektor &amp; Washi Tape:</span>
-                  {STICKER_PACK.map((st) => {
-                    const renderPreviewIcon = () => {
-                      if (st.id === 'star-vector') return <Star className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      if (st.id === 'bookmark-ribbon') return <Bookmark className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      if (st.id === 'focus-seal') return <CircleDot className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      if (st.id === 'check-badge') return <CheckCircle2 className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      if (st.id === 'minimal-frame') return <Frame className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      return <Sparkles className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                    };
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => handleAddSticker(st.id)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)]"
-                      >
-                        {renderPreviewIcon()}
-                        <span>{st.label}</span>
-                      </button>
-                    );
-                  })}
-                  <span className="text-[11px] text-[var(--text-muted)] ml-auto">
-                    Tips: Tahan Shift atau tahan ujung garis 1 detik untuk Auto-Straighten Line
-                  </span>
+                {/* Sticker & Washi Tape Drawer (18 Aesthetic Stickers) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-muted)]">
+                      Stiker Estetik &amp; Washi Tape ({STICKER_PACK.length}):
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      Tips: Tahan Shift 1 detik untuk garis lurus · Double-klik teks/tabel untuk edit
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto pr-1">
+                    {STICKER_PACK.map((st) => {
+                      const renderPreviewIcon = () => {
+                        if (st.id === 'star-vector') return <Star className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'moon-crescent') return <Moon className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'bookmark-ribbon') return <Bookmark className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'focus-seal') return <CircleDot className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'check-badge') return <CheckCircle2 className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'minimal-frame') return <Frame className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'botanical-leaf') return <Leaf className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'flower-bloom') return <Flower2 className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'coffee-cup') return <Coffee className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'postage-stamp') return <Stamp className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'quote-bubble') return <MessageSquareQuote className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        if (st.id === 'checklist-note') return <StickyNote className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                        return <Sparkles className="w-3.5 h-3.5" style={{color: st.accent}} />;
+                      };
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => handleAddSticker(st.id)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)]"
+                        >
+                          {renderPreviewIcon()}
+                          <span>{st.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Konva Canvas Mount */}
@@ -1436,6 +1792,223 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Custom Table Builder / Editor Modal */}
+      {tableModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              renderTableGroup(tableConfig, editingTableGroup);
+              setTableModalOpen(false);
+              setEditingTableGroup(null);
+            }}
+            className="w-full max-w-2xl rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4 my-8"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">
+                {editingTableGroup ? 'Edit Tabel Custom di Kanvas' : 'Buat Tabel Custom Estetik'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setTableModalOpen(false);
+                  setEditingTableGroup(null);
+                }}
+                className="text-xs text-[var(--text-muted)]"
+              >
+                Tutup
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input
+                type="text"
+                value={tableConfig.title}
+                onChange={(e) => setTableConfig((c) => ({...c, title: e.target.value}))}
+                placeholder="Judul Tabel"
+                className="sm:col-span-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+              />
+              <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs">
+                <span>Baris:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={8}
+                  value={tableConfig.rows}
+                  onChange={(e) => {
+                    const nextRows = Math.max(2, Math.min(8, Number(e.target.value) || 2));
+                    setTableConfig((c) => ({
+                      ...c,
+                      rows: nextRows,
+                      cells: Array.from({length: nextRows}, (_, r) =>
+                        Array.from({length: c.cols}, (_, col) => c.cells[r]?.[col] ?? (r === 0 ? `Kolom ${col + 1}` : ''))
+                      ),
+                    }));
+                  }}
+                  className="w-12 bg-transparent font-mono-num font-bold"
+                />
+              </label>
+              <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs">
+                <span>Kolom:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={5}
+                  value={tableConfig.cols}
+                  onChange={(e) => {
+                    const nextCols = Math.max(2, Math.min(5, Number(e.target.value) || 2));
+                    setTableConfig((c) => ({
+                      ...c,
+                      cols: nextCols,
+                      cells: Array.from({length: c.rows}, (_, r) =>
+                        Array.from({length: nextCols}, (_, col) => c.cells[r]?.[col] ?? (r === 0 ? `Kolom ${col + 1}` : ''))
+                      ),
+                    }));
+                  }}
+                  className="w-12 bg-transparent font-mono-num font-bold"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-[var(--text-muted)]">Warna Aksen Header:</span>
+              {['#2563EB', '#0EA5E9', '#059669', '#6366F1', '#475569'].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setTableConfig((c) => ({...c, accent: hex}))}
+                  style={{backgroundColor: hex}}
+                  className={`w-6 h-6 rounded-lg ${tableConfig.accent === hex ? 'ring-2 ring-offset-2 ring-blue-500' : ''}`}
+                />
+              ))}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-xs">
+                <tbody>
+                  {Array.from({length: tableConfig.rows}).map((_, rIdx) => (
+                    <tr key={rIdx}>
+                      {Array.from({length: tableConfig.cols}).map((__, cIdx) => (
+                        <td key={cIdx} className="p-1">
+                          <input
+                            type="text"
+                            value={tableConfig.cells[rIdx]?.[cIdx] ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setTableConfig((c) => {
+                                const nextCells = c.cells.map((row) => [...row]);
+                                if (!nextCells[rIdx]) nextCells[rIdx] = [];
+                                nextCells[rIdx][cIdx] = val;
+                                return {...c, cells: nextCells};
+                              });
+                            }}
+                            placeholder={rIdx === 0 ? `Header ${cIdx + 1}` : 'Isi sel...'}
+                            className={`w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs ${
+                              rIdx === 0 ? 'bg-blue-50 dark:bg-blue-950/40 font-semibold' : 'bg-[var(--bg-surface)]'
+                            }`}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTableModalOpen(false);
+                  setEditingTableGroup(null);
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
+              >
+                {editingTableGroup ? 'Perbarui Tabel' : 'Masukkan ke Kanvas'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Photo Background Removal Modal */}
+      {bgModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
+            <h3 className="text-base font-semibold">Hapus Background Foto Otomatis</h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Sesuaikan sensitivitas pemotongan latar belakang sebelum menempelkan stiker foto transparan ke kanvas scrapbook.
+            </p>
+
+            <div
+              className="w-full h-56 rounded-xl border border-[var(--border-subtle)] flex items-center justify-center overflow-hidden p-3"
+              style={{
+                backgroundImage:
+                  'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                backgroundSize: '16px 16px',
+                backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+              }}
+            >
+              {bgProcessing ? (
+                <span className="text-xs font-semibold text-[var(--primary)]">Memproses transparansi...</span>
+              ) : (
+                bgResultDataUrl && (
+                  <img
+                    src={bgResultDataUrl}
+                    alt="Preview foto tanpa background"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                )
+              )}
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span>Toleransi Hapus Latar</span>
+                <span className="font-mono-num font-bold">{bgTolerance}</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={90}
+                value={bgTolerance}
+                onChange={(e) => void handleRecomputeBgRemoval(Number(e.target.value))}
+                className="w-full accent-[var(--primary)]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBgModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={!bgResultDataUrl || bgProcessing}
+                onClick={() => {
+                  if (bgResultDataUrl) {
+                    addImageDataUrlToCanvas(bgResultDataUrl, false);
+                  }
+                  setBgModalOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Tempelkan ke Kanvas
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -245,6 +245,7 @@ export const QuickCaptureModal: React.FC<QuickCaptureModalProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
                   >
                     <option value="trackers">Trackers &amp; Habit</option>
+                    <option value="finance">Keuangan (Pemasukan &amp; Pengeluaran)</option>
                     <option value="spiritual">Ibadah &amp; Spiritual</option>
                     <option value="scrapbook">Scrapbook Jurnal</option>
                     <option value="self_discovery">Kenali Diri &amp; Dream Board</option>

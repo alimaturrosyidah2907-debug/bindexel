@@ -34,6 +34,7 @@ export type MainTabId =
   | 'dashboard'
   | 'calendar'
   | 'trackers'
+  | 'finance'
   | 'scrapbook'
   | 'spiritual'
   | 'self_discovery'
@@ -44,6 +45,7 @@ export type LinkedModuleId =
   | 'dashboard'
   | 'calendar'
   | 'trackers'
+  | 'finance'
   | 'scrapbook'
   | 'spiritual'
   | 'self_discovery';
@@ -89,6 +91,27 @@ export interface AlarmItem {
   createdAtMs: number;
 }
 
+export interface FinanceTransaction {
+  id: string;
+  type: 'income' | 'expense';
+  amount: number;
+  category: string;
+  wallet: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  deletedAt?: string;
+  createdAtMs: number;
+}
+
+export interface FinanceBudget {
+  id: string;
+  category: string;
+  limitAmount: number;
+  monthKey: string; // YYYY-MM
+  createdAtMs: number;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -101,6 +124,15 @@ export interface UserProfile {
   birthDate: string;
   mbtiType: string;
   loveLanguage: string[];
+  hateLanguage?: string[];
+  temperament?: string;
+  intelligenceType?: string;
+  chronotype?: string;
+  stressResponse?: string;
+  enneagramType?: string;
+  personalitySyncedAtMs?: number;
+  journalReminderEnabled?: boolean;
+  journalReminderTime?: string;
   coreValues: string[];
   energyLevel: number;
   energyNote: string;
@@ -294,6 +326,8 @@ export interface WorkspaceState {
   customRituals: CustomRitual[];
   calendarEvents: CalendarEvent[];
   alarms: AlarmItem[];
+  financeTransactions: FinanceTransaction[];
+  financeBudgets: FinanceBudget[];
   inbox: InboxMessage[];
   leagueEntries: LeagueEntry[];
   systemConfig: SystemConfig;
