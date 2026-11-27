@@ -389,7 +389,7 @@ export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
           </div>
           {isSingleAdmin && (
             <a
-              href="/admin.html"
+              href="./admin.html"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold whitespace-nowrap shrink-0 self-start sm:self-center"
             >
               <Shield className="w-3.5 h-3.5" />

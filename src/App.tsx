@@ -729,7 +729,7 @@ function BindexelWorkspace() {
               </div>
               {isSingleAdmin && (
                 <a
-                  href="/admin.html"
+                  href="./admin.html"
                   className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-[11px] font-semibold"
                 >
                   <Shield className="w-3.5 h-3.5" />
@@ -740,7 +740,7 @@ function BindexelWorkspace() {
           ) : (
             isSingleAdmin && (
               <a
-                href="/admin.html"
+                href="./admin.html"
                 title="Portal Admin Eksklusif"
                 className="w-full flex items-center justify-center p-2 rounded-xl bg-[var(--primary)] text-white"
               >
@@ -906,7 +906,7 @@ function BindexelWorkspace() {
           </div>
           {isSingleAdmin && (
             <a
-              href="/admin.html"
+              href="./admin.html"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
             >
               <Shield className="w-3.5 h-3.5" /> Admin
@@ -1212,7 +1212,7 @@ function BindexelWorkspace() {
 
                 {isSingleAdmin && (
                   <a
-                    href="/admin.html"
+                    href="./admin.html"
                     className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
                   >
                     <Shield className="w-4 h-4" />

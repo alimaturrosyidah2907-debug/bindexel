@@ -190,7 +190,7 @@ function OwnerPortalApp() {
       setAuthReady(true);
       if (user && !isSingleAdminEmail(user.email)) {
         // Non-admin accounts cannot access the single-admin portal
-        window.location.replace('/');
+        window.location.replace('./');
         return;
       }
       if (user && isSingleAdminEmail(user.email)) {
@@ -368,7 +368,7 @@ function OwnerPortalApp() {
             <LogIn className="w-4 h-4" /> Masuk dengan Akun Admin Google
           </button>
           <a
-            href="/"
+            href="./"
             className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-blue-600 hover:underline"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Aplikasi Bindexel
@@ -425,7 +425,7 @@ function OwnerPortalApp() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           <a
-            href="/"
+            href="./"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium hover:bg-slate-100 whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
