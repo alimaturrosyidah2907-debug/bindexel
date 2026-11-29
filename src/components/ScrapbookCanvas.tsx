@@ -14,14 +14,19 @@ import {
   Image as ImageIcon,
   Leaf,
   Lock,
+  Maximize2,
   MessageSquareQuote,
   Mic,
   MicOff,
+  Minimize2,
   Moon,
+  MoveDown,
+  MoveUp,
   Pen,
   Pipette,
   Plus,
   RotateCcw,
+  RotateCw,
   Scissors,
   Search,
   Sparkles,
@@ -195,6 +200,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const stageRef = useRef<Konva.Stage | null>(null);
   const bgLayerRef = useRef<Konva.Layer | null>(null);
   const drawLayerRef = useRef<Konva.Layer | null>(null);
+  const uiLayerRef = useRef<Konva.Layer | null>(null);
+  const transformerRef = useRef<Konva.Transformer | null>(null);
   const selectedNodeRef = useRef<Konva.Node | null>(null);
   const isDrawingRef = useRef(false);
   const activeLineRef = useRef<Konva.Line | null>(null);
@@ -260,13 +267,67 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     updateCurrentPage({konvaJson: json});
   };
 
+  const selectCanvasNode = (node: Konva.Node | null) => {
+    selectedNodeRef.current = node;
+    setHasSelectedNode(Boolean(node));
+    const tr = transformerRef.current;
+    if (tr) {
+      tr.nodes(node && editMode && !layerLocked ? [node] : []);
+      uiLayerRef.current?.batchDraw();
+    }
+  };
+
+  const hydrateCanvasNode = (node: Konva.Node, drawLayer: Konva.Layer) => {
+    node.draggable(editMode && !layerLocked && tool === 'select');
+    if (node instanceof Konva.Text) {
+      node.on('dblclick dbltap', () => {
+        setTextEditModal({node, value: node.text()});
+      });
+    }
+    if (node instanceof Konva.Group && node.name() === 'bindexel-table') {
+      node.on('dblclick dbltap', () => {
+        const rawMeta = node.getAttr('tableMeta');
+        if (typeof rawMeta === 'string') {
+          try {
+            const meta = JSON.parse(rawMeta) as CustomTableConfig;
+            setEditingTableGroup(node);
+            setTableConfig(meta);
+            setTableModalOpen(true);
+          } catch {
+            // Ignore malformed meta
+          }
+        }
+      });
+    }
+    // Re-hydrate persisted Konva.Image pixels via saved imageSrc attr
+    const imageNodes: Konva.Image[] = [];
+    if (node instanceof Konva.Image) {
+      imageNodes.push(node);
+    } else if (node instanceof Konva.Group) {
+      node.find('Image').forEach((sub) => {
+        if (sub instanceof Konva.Image) imageNodes.push(sub);
+      });
+    }
+    imageNodes.forEach((imgNode) => {
+      const src = imgNode.getAttr('imageSrc');
+      if (typeof src === 'string' && src.startsWith('data:image')) {
+        const imgObj = new window.Image();
+        imgObj.onload = () => {
+          imgNode.image(imgObj);
+          drawLayer.batchDraw();
+        };
+        imgObj.src = src;
+      }
+    });
+  };
+
   // Mount Konva stage when currentPage changes
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !currentPage) return;
 
-    const width = Math.max(320, el.clientWidth || 720);
-    const height = 420;
+    const width = Math.max(280, el.clientWidth || 720);
+    const height = Math.max(320, el.clientHeight || 420);
 
     const stage = new Konva.Stage({
       container: el,
@@ -276,8 +337,28 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
 
     const bgLayer = new Konva.Layer();
     const drawLayer = new Konva.Layer();
+    const uiLayer = new Konva.Layer();
+    const transformer = new Konva.Transformer({
+      anchorSize: 12,
+      anchorCornerRadius: 6,
+      anchorStroke: '#2563EB',
+      anchorFill: '#FFFFFF',
+      borderStroke: '#2563EB',
+      borderDash: [4, 4],
+      rotateEnabled: true,
+      keepRatio: false,
+      boundBoxFunc: (oldBox, newBox) => {
+        if (Math.abs(newBox.width) < 18 || Math.abs(newBox.height) < 18) {
+          return oldBox;
+        }
+        return newBox;
+      },
+    });
+    uiLayer.add(transformer);
+
     stage.add(bgLayer);
     stage.add(drawLayer);
+    stage.add(uiLayer);
 
     if (currentPage.konvaJson) {
       try {
@@ -285,27 +366,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         if (parsed && typeof parsed.getChildren === 'function') {
           const children = [...parsed.getChildren()];
           children.forEach((child: Konva.Node) => {
-            child.draggable(!layerLocked && editMode);
-            if (child instanceof Konva.Text) {
-              child.on('dblclick dbltap', () => {
-                setTextEditModal({node: child, value: child.text()});
-              });
-            }
-            if (child instanceof Konva.Group && child.name() === 'bindexel-table') {
-              child.on('dblclick dbltap', () => {
-                const rawMeta = child.getAttr('tableMeta');
-                if (typeof rawMeta === 'string') {
-                  try {
-                    const meta = JSON.parse(rawMeta) as CustomTableConfig;
-                    setEditingTableGroup(child);
-                    setTableConfig(meta);
-                    setTableModalOpen(true);
-                  } catch {
-                    // Ignore malformed meta
-                  }
-                }
-              });
-            }
+            hydrateCanvasNode(child, drawLayer);
             drawLayer.add(child as Konva.Shape | Konva.Group);
           });
         }
@@ -314,17 +375,24 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       }
     }
     drawLayer.draw();
+    uiLayer.draw();
 
     stageRef.current = stage;
     bgLayerRef.current = bgLayer;
     drawLayerRef.current = drawLayer;
+    uiLayerRef.current = uiLayer;
+    transformerRef.current = transformer;
+    selectedNodeRef.current = null;
+    setHasSelectedNode(false);
 
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
             if (!containerRef.current || !stageRef.current) return;
             const nextW = Math.max(280, containerRef.current.clientWidth || 720);
+            const nextH = Math.max(320, containerRef.current.clientHeight || 420);
             stageRef.current.width(nextW);
+            stageRef.current.height(nextH);
           })
         : null;
     if (ro) ro.observe(el);
@@ -335,6 +403,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       stageRef.current = null;
       bgLayerRef.current = null;
       drawLayerRef.current = null;
+      uiLayerRef.current = null;
+      transformerRef.current = null;
+      selectedNodeRef.current = null;
     };
     // Re-init on page switch only
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,7 +421,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       node.draggable(editMode && !layerLocked && tool === 'select');
     });
 
-    stage.off('mousedown touchstart mousemove touchmove mouseup touchend click');
+    if (!editMode || layerLocked || tool !== 'select') {
+      transformerRef.current?.nodes([]);
+      uiLayerRef.current?.batchDraw();
+    } else if (selectedNodeRef.current) {
+      transformerRef.current?.nodes([selectedNodeRef.current]);
+      uiLayerRef.current?.batchDraw();
+    }
+
+    stage.off('mousedown touchstart mousemove touchmove mouseup touchend click tap');
 
     stage.on('click tap', (e) => {
       if (!editMode) return;
@@ -378,15 +457,14 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
 
       if (tool === 'select') {
         if (e.target && e.target !== stage) {
-          const topNode =
-            e.target.getParent() && e.target.getParent() !== drawLayer
-              ? e.target.getParent()
-              : e.target;
-          selectedNodeRef.current = topNode || null;
-          setHasSelectedNode(Boolean(topNode));
+          if (e.target.getLayer() === uiLayerRef.current) return;
+          let topNode: Konva.Node | null = e.target;
+          while (topNode && topNode.getParent() && topNode.getParent() !== drawLayer) {
+            topNode = topNode.getParent();
+          }
+          selectCanvasNode(topNode && topNode !== drawLayer ? topNode : null);
         } else {
-          selectedNodeRef.current = null;
-          setHasSelectedNode(false);
+          selectCanvasNode(null);
         }
       }
     });
@@ -460,11 +538,44 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       persistKonvaJson();
     });
 
+    drawLayer.off('dragend transformend');
     drawLayer.on('dragend transformend', () => {
       persistKonvaJson();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editMode, tool, strokeColor, strokeWidth, opacity, layerLocked, currentPage?.id]);
+
+  const handleScaleSelected = (factor: number) => {
+    const node = selectedNodeRef.current;
+    if (!node || !drawLayerRef.current) return;
+    const nextX = Math.max(0.25, Math.min(4, node.scaleX() * factor));
+    const nextY = Math.max(0.25, Math.min(4, node.scaleY() * factor));
+    node.scaleX(nextX);
+    node.scaleY(nextY);
+    transformerRef.current?.forceUpdate();
+    drawLayerRef.current.batchDraw();
+    uiLayerRef.current?.batchDraw();
+    persistKonvaJson();
+  };
+
+  const handleRotateSelected = (deg: number) => {
+    const node = selectedNodeRef.current;
+    if (!node || !drawLayerRef.current) return;
+    node.rotation((node.rotation() + deg) % 360);
+    transformerRef.current?.forceUpdate();
+    drawLayerRef.current.batchDraw();
+    uiLayerRef.current?.batchDraw();
+    persistKonvaJson();
+  };
+
+  const handleLayerOrderSelected = (dir: 'up' | 'down') => {
+    const node = selectedNodeRef.current;
+    if (!node || !drawLayerRef.current) return;
+    if (dir === 'up') node.moveUp();
+    else node.moveDown();
+    drawLayerRef.current.batchDraw();
+    persistKonvaJson();
+  };
 
   const handleAddTextNode = () => {
     if (!drawLayerRef.current || !editMode) return;
@@ -482,17 +593,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     });
     drawLayerRef.current.add(text);
     drawLayerRef.current.draw();
-    selectedNodeRef.current = text;
-    setHasSelectedNode(true);
     setTool('select');
+    selectCanvasNode(text);
     persistKonvaJson();
   };
 
   const handleDeleteSelectedNode = () => {
     if (!drawLayerRef.current || !selectedNodeRef.current) return;
     selectedNodeRef.current.destroy();
-    selectedNodeRef.current = null;
-    setHasSelectedNode(false);
+    selectCanvasNode(null);
     drawLayerRef.current.draw();
     persistKonvaJson();
   };
@@ -500,8 +609,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const handleClearCanvas = () => {
     if (!drawLayerRef.current || !currentPage) return;
     drawLayerRef.current.destroyChildren();
-    selectedNodeRef.current = null;
-    setHasSelectedNode(false);
+    selectCanvasNode(null);
     drawLayerRef.current.draw();
     persistKonvaJson();
   };
@@ -766,6 +874,11 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     }
     drawLayerRef.current.draw();
     setTool('select');
+    const children = drawLayerRef.current.getChildren();
+    const addedNode = children[children.length - 1] || null;
+    if (addedNode) {
+      selectCanvasNode(addedNode);
+    }
     audioEngine.playClick();
     persistKonvaJson();
   };
@@ -878,6 +991,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     }
     drawLayerRef.current.draw();
     setTool('select');
+    selectCanvasNode(grp);
     persistKonvaJson();
   };
 
@@ -891,8 +1005,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       const h = imgObj.height * scale;
 
       const grp = new Konva.Group({
-        x: 80,
-        y: 60,
+        x: 60,
+        y: 50,
         draggable: !layerLocked,
       });
       if (usePolaroid) {
@@ -911,16 +1025,17 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
           })
         );
       }
-      grp.add(
-        new Konva.Image({
-          image: imgObj,
-          width: w,
-          height: h,
-        })
-      );
+      const kImg = new Konva.Image({
+        image: imgObj,
+        width: w,
+        height: h,
+      });
+      kImg.setAttr('imageSrc', imgUrl);
+      grp.add(kImg);
       drawLayerRef.current.add(grp);
       drawLayerRef.current.draw();
       setTool('select');
+      selectCanvasNode(grp);
       persistKonvaJson();
     };
     imgObj.src = imgUrl;
@@ -964,7 +1079,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
 
   const handleExportPng = () => {
     if (!stageRef.current || !currentPage) return;
+    uiLayerRef.current?.visible(false);
     const dataUrl = stageRef.current.toDataURL({pixelRatio: 2});
+    uiLayerRef.current?.visible(true);
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `bindexel-${currentPage.date}.png`;
@@ -976,10 +1093,14 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     undoStackRef.current.pop();
     const prevJson = undoStackRef.current[undoStackRef.current.length - 1];
     drawLayerRef.current.destroyChildren();
+    selectCanvasNode(null);
     try {
       const parsed = Konva.Node.create(prevJson);
       parsed.getChildren().forEach((c: Konva.Node) => {
-        drawLayerRef.current?.add(c as Konva.Shape | Konva.Group);
+        if (drawLayerRef.current) {
+          hydrateCanvasNode(c, drawLayerRef.current);
+          drawLayerRef.current.add(c as Konva.Shape | Konva.Group);
+        }
       });
     } catch {
       // Ignore
@@ -1656,13 +1777,68 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                   </div>
                 </div>
 
+                {/* Selected Element Transform Toolbar */}
+                {hasSelectedNode && editMode && !layerLocked && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--primary-soft)] border border-[var(--primary)]/30">
+                    <span className="text-[11px] font-semibold text-[var(--primary)]">
+                      Elemen Dipilih · Tarik sudut untuk ubah ukuran / putar
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleScaleSelected(1.15)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                      >
+                        <Maximize2 className="w-3 h-3" /> Perbesar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScaleSelected(0.87)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                      >
+                        <Minimize2 className="w-3 h-3" /> Perkecil
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRotateSelected(15)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                      >
+                        <RotateCw className="w-3 h-3" /> Putar 15°
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLayerOrderSelected('up')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
+                        title="Pindah ke depan"
+                      >
+                        <MoveUp className="w-3 h-3" /> Depan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLayerOrderSelected('down')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
+                        title="Pindah ke belakang"
+                      >
+                        <MoveDown className="w-3 h-3" /> Belakang
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDeleteSelectedNode}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 text-rose-600 text-[11px] font-medium"
+                      >
+                        <Trash2 className="w-3 h-3" /> Hapus
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Konva Canvas Mount */}
                 <div
                   data-testid="konva-scrapbook-stage"
                   className={`rounded-xl border border-[var(--border-subtle)] overflow-hidden bg-white dark:bg-slate-900 ${paperClass[currentPage.paperTexture]}`}
                   style={{touchAction: editMode ? 'none' : 'pan-y'}}
                 >
-                  <div ref={containerRef} className="w-full h-[420px]" />
+                  <div ref={containerRef} className="w-full h-[340px] sm:h-[420px] lg:h-[460px]" />
                 </div>
               </div>
             </>

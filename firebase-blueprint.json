@@ -183,6 +183,23 @@
       },
       "required": ["uid", "title", "kind", "createdAt"]
     },
+    "TilawahEntry": {
+      "title": "TilawahEntry",
+      "description": "Quran recitation tracking entry with surah, ayah range, juz, and pages.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "surah": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ayahStart": { "type": "number" },
+        "ayahEnd": { "type": "number" },
+        "juz": { "type": "number" },
+        "pages": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "date", "surah", "ayahStart", "ayahEnd", "pages", "createdAt"]
+    },
     "InboxMessage": {
       "title": "InboxMessage",
       "description": "In-app notification and digital payment receipt.",
@@ -374,6 +391,10 @@
     "/users/{uid}/customRituals/{ritualId}": {
       "schema": { "$ref": "#/entities/CustomRitual" },
       "description": "User custom spiritual rituals and prayer wall items."
+    },
+    "/users/{uid}/tilawahEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/TilawahEntry" },
+      "description": "User Al-Quran recitation log entries."
     },
     "/users/{uid}/inbox/{msgId}": {
       "schema": { "$ref": "#/entities/InboxMessage" },

@@ -1,5 +1,12 @@
 import {initializeApp} from 'firebase/app';
-import {getAuth, GoogleAuthProvider, signInWithPopup, signOut} from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   doc,
   enableIndexedDbPersistence,
@@ -14,8 +21,11 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({prompt: 'select_account'});
 
-// Enable offline IndexedDB persistence safely
+// Enable persistent auth & offline IndexedDB persistence safely
 if (typeof window !== 'undefined') {
+  setPersistence(auth, browserLocalPersistence).catch((err: unknown) => {
+    console.warn('Auth persistence warning:', err);
+  });
   enableIndexedDbPersistence(db).catch((err: unknown) => {
     const code = (err as {code?: string})?.code;
     if (code !== 'failed-precondition' && code !== 'unimplemented') {
@@ -88,7 +98,28 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
+export function formatFirebaseAuthError(error: unknown): string {
+  const code = (error as {code?: string})?.code || '';
+  if (code === 'auth/popup-blocked') {
+    return 'Jendela popup Google Login diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Proses masuk Google dibatalkan sebelum selesai.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Domain aplikasi belum terdaftar pada otorisasi login Google.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Koneksi internet bermasalah saat menghubungi layanan Google Sign-In.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'Akun Google ini sedang dinonaktifkan.';
+  }
+  return 'Gagal masuk dengan Google. Periksa izin popup atau koneksi internet Anda lalu coba lagi.';
+}
+
 export async function signInWithGooglePopup() {
+  await setPersistence(auth, browserLocalPersistence);
   return signInWithPopup(auth, googleProvider);
 }
 

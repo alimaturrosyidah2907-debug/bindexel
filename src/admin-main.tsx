@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   Coins,
   Crown,
+  KeyRound,
+  Lock,
   LogIn,
   LogOut,
   RefreshCw,
@@ -30,10 +32,19 @@ import {
 } from 'lucide-react';
 import {BrandLogo} from './components/BrandLogo';
 import {ErrorBoundary} from './components/ErrorBoundary';
-import {auth, db, handleFirestoreError, OperationType, signInWithGooglePopup, signOutUser} from './firebase';
+import {
+  auth,
+  db,
+  formatFirebaseAuthError,
+  handleFirestoreError,
+  OperationType,
+  signInWithGooglePopup,
+  signOutUser,
+} from './firebase';
 import './index.css';
 import type {PaymentClaim, SystemConfig, UserProfile} from './types/pixelbind';
 import {isSingleAdminEmail, OWNER_EMAIL} from './utils/analytics';
+import {hashSaltedCredential, verifySaltedCredential} from './utils/crypto';
 
 interface AdminTx {
   id: string;
@@ -46,14 +57,41 @@ interface AdminTx {
   createdAtMs: number;
 }
 
+interface AdminSecurityDoc {
+  passwordHash: string;
+  passwordSalt: string;
+  pinHash: string;
+  pinSalt: string;
+}
+
 type AdminTab = 'overview' | 'claims' | 'users' | 'config';
+type TwoFaStatus = 'loading' | 'needs_setup' | 'locked' | 'verified';
 
 function OwnerPortalApp() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authErrMsg, setAuthErrMsg] = useState<string | null>(null);
   const [tab, setTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Database-backed 2FA (Sandi + PIN) state
+  const [twoFaStatus, setTwoFaStatus] = useState<TwoFaStatus>('loading');
+  const [twoFaDoc, setTwoFaDoc] = useState<AdminSecurityDoc | null>(null);
+  const [inputPassword, setInputPassword] = useState('');
+  const [inputPin, setInputPin] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupPasswordConfirm, setSetupPasswordConfirm] = useState('');
+  const [setupPin, setSetupPin] = useState('');
+  const [setupPinConfirm, setSetupPinConfirm] = useState('');
+  const [twoFaErr, setTwoFaErr] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [cooldownUntilMs, setCooldownUntilMs] = useState(0);
+
+  // Rotate 2FA credentials inside Config tab
+  const [newSecPass, setNewSecPass] = useState('');
+  const [newSecPin, setNewSecPin] = useState('');
+  const [secUpdateMsg, setSecUpdateMsg] = useState<string | null>(null);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [claims, setClaims] = useState<PaymentClaim[]>([]);
@@ -184,21 +222,173 @@ function OwnerPortalApp() {
     }
   }, []);
 
+  const checkTwoFactorSecurity = useCallback(async () => {
+    setTwoFaStatus('loading');
+    setTwoFaErr('');
+    try {
+      const snap = await getDoc(doc(db, 'admin_security', 'auth'));
+      if (!snap.exists()) {
+        setTwoFaDoc(null);
+        setTwoFaStatus('needs_setup');
+      } else {
+        const d = snap.data() as Partial<AdminSecurityDoc>;
+        if (!d.passwordHash || !d.passwordSalt || !d.pinHash || !d.pinSalt) {
+          setTwoFaDoc(null);
+          setTwoFaStatus('needs_setup');
+        } else {
+          setTwoFaDoc({
+            passwordHash: d.passwordHash,
+            passwordSalt: d.passwordSalt,
+            pinHash: d.pinHash,
+            pinSalt: d.pinSalt,
+          });
+          setTwoFaStatus('locked');
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, 'admin_security/auth');
+    }
+  }, []);
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
-      if (user && !isSingleAdminEmail(user.email)) {
-        // Non-admin accounts cannot access the single-admin portal
-        window.location.replace('./');
-        return;
-      }
+      setAuthErrMsg(null);
       if (user && isSingleAdminEmail(user.email)) {
-        void loadAllAdminData();
+        void checkTwoFactorSecurity();
+      } else {
+        setTwoFaDoc(null);
+        setTwoFaStatus('loading');
       }
     });
     return () => unsub();
-  }, [loadAllAdminData]);
+  }, [checkTwoFactorSecurity]);
+
+  const handleSetupTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFaErr('');
+    if (setupPassword.length < 8) {
+      setTwoFaErr('Sandi admin minimal harus 8 karakter.');
+      return;
+    }
+    if (setupPassword !== setupPasswordConfirm) {
+      setTwoFaErr('Konfirmasi sandi tidak cocok.');
+      return;
+    }
+    if (!/^\d{6}$/.test(setupPin)) {
+      setTwoFaErr('PIN keamanan 2FA harus berupa tepat 6 angka.');
+      return;
+    }
+    if (setupPin !== setupPinConfirm) {
+      setTwoFaErr('Konfirmasi PIN tidak cocok.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const passRes = await hashSaltedCredential(setupPassword);
+      const pinRes = await hashSaltedCredential(setupPin);
+      const nextDoc: AdminSecurityDoc = {
+        passwordHash: passRes.hash,
+        passwordSalt: passRes.salt,
+        pinHash: pinRes.hash,
+        pinSalt: pinRes.salt,
+      };
+      await setDoc(doc(db, 'admin_security', 'auth'), {
+        ...nextDoc,
+        updatedAt: serverTimestamp(),
+      });
+      setTwoFaDoc(nextDoc);
+      setTwoFaStatus('verified');
+      setSetupPassword('');
+      setSetupPasswordConfirm('');
+      setSetupPin('');
+      setSetupPinConfirm('');
+      await loadAllAdminData();
+    } catch (err) {
+      setTwoFaErr('Gagal menyimpan kredensial 2FA ke database.');
+      handleFirestoreError(err, OperationType.WRITE, 'admin_security/auth');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFaErr('');
+    if (Date.now() < cooldownUntilMs) {
+      const secs = Math.ceil((cooldownUntilMs - Date.now()) / 1000);
+      setTwoFaErr(`Terlalu banyak percobaan gagal. Tunggu ${secs} detik lagi.`);
+      return;
+    }
+    if (!twoFaDoc) return;
+    if (!inputPassword || !/^\d{6}$/.test(inputPin)) {
+      setTwoFaErr('Masukkan Sandi dan PIN 6-digit dengan benar.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const [okPass, okPin] = await Promise.all([
+        verifySaltedCredential(inputPassword, twoFaDoc.passwordHash, twoFaDoc.passwordSalt),
+        verifySaltedCredential(inputPin, twoFaDoc.pinHash, twoFaDoc.pinSalt),
+      ]);
+      if (!okPass || !okPin) {
+        const nextFail = failedAttempts + 1;
+        setFailedAttempts(nextFail);
+        if (nextFail >= 5) {
+          setCooldownUntilMs(Date.now() + 30000);
+          setFailedAttempts(0);
+          setTwoFaErr('Sandi atau PIN salah 5x. Akses dikunci selama 30 detik.');
+        } else {
+          setTwoFaErr(`Sandi atau PIN keamanan salah (${nextFail}/5).`);
+        }
+        return;
+      }
+      setFailedAttempts(0);
+      setInputPassword('');
+      setInputPin('');
+      setTwoFaStatus('verified');
+      await loadAllAdminData();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateTwoFactorCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecUpdateMsg(null);
+    if (newSecPass.length < 8) {
+      setSecUpdateMsg('Sandi baru minimal 8 karakter.');
+      return;
+    }
+    if (!/^\d{6}$/.test(newSecPin)) {
+      setSecUpdateMsg('PIN baru harus tepat 6 angka.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const passRes = await hashSaltedCredential(newSecPass);
+      const pinRes = await hashSaltedCredential(newSecPin);
+      const nextDoc: AdminSecurityDoc = {
+        passwordHash: passRes.hash,
+        passwordSalt: passRes.salt,
+        pinHash: pinRes.hash,
+        pinSalt: pinRes.salt,
+      };
+      await setDoc(doc(db, 'admin_security', 'auth'), {
+        ...nextDoc,
+        updatedAt: serverTimestamp(),
+      });
+      setTwoFaDoc(nextDoc);
+      setNewSecPass('');
+      setNewSecPin('');
+      setSecUpdateMsg('Sandi & PIN 2FA di database berhasil diperbarui!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'admin_security/auth');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleApproveClaim = async (claim: PaymentClaim) => {
     if (!authUser?.email) return;
@@ -263,7 +453,7 @@ function OwnerPortalApp() {
       await setDoc(doc(db, `users/${claim.uid}/inbox`, `reject_${claim.id}`), {
         uid: claim.uid,
         title: 'Klaim Pembayaran Ditolak',
-        body: `Klaim ${claim.packageId} tidak dapat diverifikasi. Silakan hubungi WhatsApp Admin.`,
+        body: `Klaim ${claim.packageId} belum dapat diverifikasi. Periksa kembali bukti transfer dan ajukan ulang pembayaran Anda.`,
         type: 'receipt',
         read: false,
         createdAt: serverTimestamp(),
@@ -341,7 +531,7 @@ function OwnerPortalApp() {
     );
   }
 
-  if (!authUser || !isOwner) {
+  if (!authUser) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4 sm:p-6">
         <div className="max-w-md w-full rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 text-center space-y-5 shadow-sm">
@@ -351,18 +541,30 @@ function OwnerPortalApp() {
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600">
               <ShieldCheck className="w-4 h-4" />
-              <span>Akses 1 Admin Eksklusif</span>
+              <span>Akses 1 Admin Eksklusif + 2FA</span>
             </div>
             <h1 className="font-editorial text-2xl font-bold text-slate-900">
               Bindexel Admin Control Portal
             </h1>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Portal ini dikunci khusus untuk 1 akun Admin Utama ({OWNER_EMAIL}). Pengguna biasa diarahkan otomatis ke ruang kerja pribadi.
+              Masuk terlebih dahulu dengan akun Google pemilik, lalu verifikasi Sandi &amp; PIN 2FA yang tersimpan aman di database.
             </p>
           </div>
+          {authErrMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 text-left">
+              {authErrMsg}
+            </div>
+          )}
           <button
             type="button"
-            onClick={() => void signInWithGooglePopup()}
+            onClick={async () => {
+              setAuthErrMsg(null);
+              try {
+                await signInWithGooglePopup();
+              } catch (err) {
+                setAuthErrMsg(formatFirebaseAuthError(err));
+              }
+            }}
             className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
           >
             <LogIn className="w-4 h-4" /> Masuk dengan Akun Admin Google
@@ -374,6 +576,233 @@ function OwnerPortalApp() {
             <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Aplikasi Bindexel
           </a>
         </div>
+      </div>
+    );
+  }
+
+  if (!isOwner) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4 sm:p-6">
+        <div className="max-w-md w-full rounded-2xl bg-white border border-rose-200 p-6 sm:p-8 text-center space-y-5 shadow-sm">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-editorial text-xl font-bold text-slate-900">Akses Ditolak</h1>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Akun Google <strong>{authUser.email}</strong> tidak memiliki izin pengelola untuk membuka halaman kontrol ini.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+            >
+              <LogOut className="w-4 h-4" /> Keluar &amp; Ganti Akun Google
+            </button>
+            <a
+              href="./"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Aplikasi Bindexel
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (twoFaStatus === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500 bg-slate-50">
+        Memuat verifikasi keamanan 2FA dari database...
+      </div>
+    );
+  }
+
+  if (twoFaStatus === 'needs_setup') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4 sm:p-6">
+        <form
+          onSubmit={handleSetupTwoFactor}
+          className="max-w-md w-full rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 space-y-4 shadow-sm"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-editorial text-xl font-bold text-slate-900">
+                Aktivasi Awal 2FA Admin
+              </h1>
+              <p className="text-xs text-slate-500">
+                Buat Sandi &amp; PIN 6-digit untuk disimpan aman (PBKDF2) di database Firestore.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Sandi Admin Baru (min. 8 karakter)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={setupPassword}
+                onChange={(e) => setSetupPassword(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                placeholder="Minimal 8 karakter"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Konfirmasi Sandi Admin
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={setupPasswordConfirm}
+                onChange={(e) => setSetupPasswordConfirm(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                placeholder="Ulangi sandi"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  PIN 2FA (6 Angka)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={setupPin}
+                  onChange={(e) => setSetupPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num text-center"
+                  placeholder="••••••"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Konfirmasi PIN
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={setupPinConfirm}
+                  onChange={(e) => setSetupPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num text-center"
+                  placeholder="••••••"
+                />
+              </div>
+            </div>
+          </div>
+
+          {twoFaErr && <p className="text-xs text-rose-600 font-medium">{twoFaErr}</p>}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
+          >
+            Simpan 2FA ke Database &amp; Masuk
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void signOutUser()}
+            className="w-full text-xs text-slate-500 hover:underline"
+          >
+            Keluar dari Akun Google
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (twoFaStatus === 'locked') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4 sm:p-6">
+        <form
+          onSubmit={handleVerifyTwoFactor}
+          className="max-w-md w-full rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 space-y-4 shadow-sm"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-editorial text-xl font-bold text-slate-900">
+                Verifikasi 2-Faktor (Sandi + PIN)
+              </h1>
+              <p className="text-xs text-slate-500">
+                Sesi Google: {authUser.email}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Faktor 1 · Sandi Admin
+              </label>
+              <input
+                type="password"
+                required
+                value={inputPassword}
+                onChange={(e) => setInputPassword(e.target.value)}
+                autoFocus
+                placeholder="Masukkan sandi admin"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Faktor 2 · PIN Keamanan (6 Angka)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={inputPin}
+                onChange={(e) => setInputPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6 digit PIN"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num text-center tracking-widest"
+              />
+            </div>
+          </div>
+
+          {twoFaErr && <p className="text-xs text-rose-600 font-medium">{twoFaErr}</p>}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
+          >
+            Verifikasi &amp; Buka Portal Admin
+          </button>
+
+          <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="hover:text-rose-600 hover:underline"
+            >
+              Keluar Akun
+            </button>
+            <a href="./" className="hover:text-blue-600 hover:underline">
+              Kembali ke Bindexel
+            </a>
+          </div>
+        </form>
       </div>
     );
   }
@@ -765,80 +1194,133 @@ function OwnerPortalApp() {
         )}
 
         {tab === 'config' && (
-          <form
-            onSubmit={handleSaveSystemConfig}
-            className="max-w-2xl rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4"
-          >
-            <h2 className="text-base font-semibold">Pengaturan Sistem Global (Remote Config)</h2>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                URL Gambar Kode QRIS Pembayaran
-              </label>
-              <input
-                type="url"
-                value={sysConfig.qrisImageUrl}
-                onChange={(e) => setSysConfig((c) => ({...c, qrisImageUrl: e.target.value}))}
-                placeholder="https://..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <form
+              onSubmit={handleSaveSystemConfig}
+              className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4"
+            >
+              <h2 className="text-base font-semibold">Pengaturan Sistem Global (Remote Config)</h2>
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Nomor WhatsApp Admin (format 62...)
+                  URL Gambar Kode QRIS Pembayaran
+                </label>
+                <input
+                  type="url"
+                  value={sysConfig.qrisImageUrl}
+                  onChange={(e) => setSysConfig((c) => ({...c, qrisImageUrl: e.target.value}))}
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Nomor Kontak Layanan (opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={sysConfig.whatsappAdmin}
+                    onChange={(e) => setSysConfig((c) => ({...c, whatsappAdmin: e.target.value}))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Harga Paket Premium (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={sysConfig.premiumPriceRp}
+                    onChange={(e) =>
+                      setSysConfig((c) => ({...c, premiumPriceRp: Number(e.target.value)}))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Pengumuman Global Banner (kosongkan jika tidak ada)
                 </label>
                 <input
                   type="text"
+                  maxLength={280}
+                  value={sysConfig.globalAnnouncement}
+                  onChange={(e) => setSysConfig((c) => ({...c, globalAnnouncement: e.target.value}))}
+                  placeholder="Contoh: Promo Akhir Bulan Diskon Paket Spark Coins!"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={sysConfig.maintenanceMode}
+                  onChange={(e) => setSysConfig((c) => ({...c, maintenanceMode: e.target.checked}))}
+                />
+                <span>Aktifkan Mode Pemeliharaan Ringan</span>
+              </label>
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
+              >
+                Simpan Perubahan Remote Config
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleUpdateTwoFactorCredentials}
+              className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-blue-600" />
+                <h2 className="text-base font-semibold">Ubah Sandi &amp; PIN 2FA Database</h2>
+              </div>
+              <p className="text-xs text-slate-500">
+                Kredensial di-hash menggunakan PBKDF2 + salt unik di server Firestore (`admin_security/auth`) dan tidak pernah disimpan di kode aplikasi.
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Sandi Admin Baru (min. 8 karakter)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
                   required
-                  value={sysConfig.whatsappAdmin}
-                  onChange={(e) => setSysConfig((c) => ({...c, whatsappAdmin: e.target.value}))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num"
+                  value={newSecPass}
+                  onChange={(e) => setNewSecPass(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Masukkan sandi baru"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Harga Paket Premium (Rp)
+                  PIN 2FA Baru (6 Angka)
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  value={sysConfig.premiumPriceRp}
-                  onChange={(e) =>
-                    setSysConfig((c) => ({...c, premiumPriceRp: Number(e.target.value)}))
-                  }
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={newSecPin}
+                  onChange={(e) => setNewSecPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono-num"
+                  placeholder="6 angka PIN baru"
                 />
               </div>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Pengumuman Global Banner (kosongkan jika tidak ada)
-              </label>
-              <input
-                type="text"
-                maxLength={280}
-                value={sysConfig.globalAnnouncement}
-                onChange={(e) => setSysConfig((c) => ({...c, globalAnnouncement: e.target.value}))}
-                placeholder="Contoh: Promo Akhir Bulan Diskon Paket Spark Coins!"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-xs font-medium">
-              <input
-                type="checkbox"
-                checked={sysConfig.maintenanceMode}
-                onChange={(e) => setSysConfig((c) => ({...c, maintenanceMode: e.target.checked}))}
-              />
-              <span>Aktifkan Mode Pemeliharaan Ringan</span>
-            </label>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
-            >
-              Simpan Perubahan Remote Config
-            </button>
-          </form>
+              {secUpdateMsg && (
+                <p className="text-xs font-medium text-blue-700">{secUpdateMsg}</p>
+              )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
+              >
+                Perbarui Sandi &amp; PIN 2FA
+              </button>
+            </form>
+          </div>
         )}
       </main>
     </div>

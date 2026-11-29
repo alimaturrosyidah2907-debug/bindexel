@@ -41,6 +41,7 @@ import {audioEngine} from '../utils/audio';
 interface TrackersHubProps {
   workspace: WorkspaceState;
   selectedDate: string;
+  todayKey?: string;
   onSelectDate: (date: string) => void;
   onUpdateLog: (date: string, patch: Partial<TrackerLog>) => void;
   onDeleteLog: (date: string) => void;
@@ -52,6 +53,19 @@ interface TrackersHubProps {
   onOpenSpiritual: () => void;
   onJumpToCalendarAlarm: (module: LinkedModuleId, label: string) => void;
 }
+
+const TodayPinIcon: React.FC<{className?: string}> = ({className = 'w-3.5 h-3.5'}) => (
+  <svg
+    viewBox="0 0 18 18"
+    aria-label="Penanda hari ini"
+    className={`pointer-events-none drop-shadow-sm ${className}`}
+  >
+    <circle cx="6.5" cy="5.5" r="4.2" fill="#EF4444" stroke="#FFFFFF" strokeWidth="1.2" />
+    <circle cx="5.2" cy="4.2" r="1.2" fill="#FCA5A5" />
+    <path d="M9.2 8.2 L14.5 13.5" stroke="#1E293B" strokeWidth="1.8" strokeLinecap="round" />
+    <circle cx="14.5" cy="13.5" r="1.1" fill="#0F172A" />
+  </svg>
+);
 
 type TrackerSubTab =
   | 'pixels'
@@ -67,6 +81,7 @@ const PASTEL_AFFIRMATION_ROWS = ['#FEF3C7', '#FCE7F3', '#DBEAFE', '#EDE9FE', '#D
 export const TrackersHub: React.FC<TrackersHubProps> = ({
   workspace,
   selectedDate,
+  todayKey,
   onSelectDate,
   onUpdateLog,
   onDeleteLog,
@@ -78,6 +93,7 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
   onOpenSpiritual,
   onJumpToCalendarAlarm,
 }) => {
+  const liveTodayKey = todayKey || toDateKey();
   const [subTab, setSubTab] = useState<TrackerSubTab>('pixels');
   const [pixelMode, setPixelMode] = useState<'mood' | 'workout' | 'selfCare' | 'anxiety' | 'veggie'>('mood');
   const [moodShape, setMoodShape] = useState<MoodShape>('pumpkin');
@@ -633,17 +649,27 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                           else if (pixelMode === 'veggie' && log.veggieServes !== undefined) color = palette.veggie[log.veggieServes];
                         }
                         const isSel = dk === selectedDate;
+                        const isToday = dk === liveTodayKey;
                         return (
                           <button
                             key={dk}
                             type="button"
                             onClick={() => onSelectDate(dk)}
-                            aria-label={`Pilih tanggal ${dk}`}
+                            aria-label={`Pilih tanggal ${dk}${isToday ? ' (Hari Ini)' : ''}`}
+                            title={isToday ? `${dk} — Hari Ini` : dk}
                             style={{backgroundColor: color}}
-                            className={`h-4 w-full rounded-[3px] transition-transform hover:scale-110 ${
+                            className={`relative overflow-visible h-4 w-full rounded-[3px] transition-transform hover:scale-110 ${
                               color ? '' : 'bg-slate-100 dark:bg-slate-800'
-                            } ${isSel ? 'ring-2 ring-[var(--primary)] ring-offset-1' : ''}`}
-                          />
+                            } ${isSel ? 'ring-2 ring-[var(--primary)] ring-offset-1' : ''} ${
+                              isToday ? 'ring-1 ring-rose-500/80' : ''
+                            }`}
+                          >
+                            {isToday && (
+                              <span className="absolute -top-1.5 -left-1.5 z-10 pointer-events-none">
+                                <TodayPinIcon className="w-3 h-3" />
+                              </span>
+                            )}
+                          </button>
                         );
                       })}
                     </div>
@@ -849,18 +875,25 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                     <div className="grid grid-cols-7 sm:grid-cols-11 gap-1">
                       {monthDaysArray.map((dk, idx) => {
                         const done = h.completedDates.includes(dk);
+                        const isToday = dk === liveTodayKey;
                         return (
                           <button
                             key={dk}
                             type="button"
                             onClick={() => toggleHabitDay(h.id, dk)}
                             style={done ? {backgroundColor: palette.stepBar, color: '#ffffff'} : undefined}
-                            className={`h-8 rounded-md text-[11px] font-mono-num font-medium border transition-colors ${
+                            title={isToday ? `${dk} — Hari Ini` : dk}
+                            className={`relative overflow-visible h-8 rounded-md text-[11px] font-mono-num font-medium border transition-colors ${
                               done
                                 ? 'border-transparent'
                                 : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--primary)]'
-                            }`}
+                            } ${isToday ? 'ring-1 ring-rose-500/80' : ''}`}
                           >
+                            {isToday && (
+                              <span className="absolute -top-1.5 -left-1.5 z-10 pointer-events-none">
+                                <TodayPinIcon className="w-3.5 h-3.5" />
+                              </span>
+                            )}
                             {idx + 1}
                           </button>
                         );
@@ -912,14 +945,22 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
               const moodVal = workspace.logs[dk]?.mood || 0;
               const fill = moodVal ? palette.mood[moodVal - 1] : 'transparent';
               const nextLevel = moodVal >= 5 ? 1 : moodVal + 1;
+              const isToday = dk === liveTodayKey;
               return (
                 <button
                   key={dk}
                   type="button"
                   onClick={() => handleMoodPick(dk, nextLevel)}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                  aria-label={`Tanggal ${idx + 1}, Mood level ${moodVal || 'belum diisi'}`}
+                  className={`relative overflow-visible flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
+                    isToday ? 'ring-1 ring-rose-500/80 bg-rose-50/40 dark:bg-rose-950/20' : ''
+                  }`}
+                  aria-label={`Tanggal ${idx + 1}${isToday ? ' (Hari Ini)' : ''}, Mood level ${moodVal || 'belum diisi'}`}
                 >
+                  {isToday && (
+                    <span className="absolute -top-1.5 -left-1.5 z-10 pointer-events-none">
+                      <TodayPinIcon className="w-4 h-4" />
+                    </span>
+                  )}
                   <svg viewBox="0 0 64 64" className="w-12 h-12">
                     {moodShape === 'pumpkin' && (
                       <g stroke="currentColor" strokeWidth="2.5" fill={fill}>
@@ -1262,16 +1303,22 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                   leftPct = Math.max(0, Math.min(100, (offsetHours / 16) * 100));
                   widthPct = Math.max(4, Math.min(100 - leftPct, (l.sleepHours / 16) * 100));
                 }
+                const isToday = dk === liveTodayKey;
                 return (
                   <button
                     key={dk}
                     type="button"
                     onClick={() => onSelectDate(dk)}
-                    className={`w-full grid grid-cols-[26px_1fr_44px] items-center gap-1 text-left py-0.5 rounded ${
+                    className={`relative overflow-visible w-full grid grid-cols-[26px_1fr_44px] items-center gap-1 text-left py-0.5 rounded ${
                       dk === selectedDate ? 'bg-[var(--primary-soft)]' : ''
-                    }`}
+                    } ${isToday ? 'ring-1 ring-rose-500/70' : ''}`}
                   >
-                    <span className="text-[10px] font-mono-num text-[var(--text-muted)]">{idx + 1}</span>
+                    {isToday && (
+                      <span className="absolute -top-1 -left-1 z-10 pointer-events-none">
+                        <TodayPinIcon className="w-3 h-3" />
+                      </span>
+                    )}
+                    <span className="text-[10px] font-mono-num text-[var(--text-muted)] pl-1">{idx + 1}</span>
                     <div className="relative h-4 bg-slate-100 dark:bg-slate-800 rounded-sm overflow-hidden">
                       {widthPct > 0 && (
                         <div
@@ -1328,16 +1375,22 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
               {monthDaysArray.map((dk, idx) => {
                 const steps = workspace.logs[dk]?.steps || 0;
                 const w = Math.min(100, (steps / 20000) * 100);
+                const isToday = dk === liveTodayKey;
                 return (
                   <button
                     key={dk}
                     type="button"
                     onClick={() => onSelectDate(dk)}
-                    className={`w-full grid grid-cols-[26px_1fr] items-center gap-1 py-0.5 rounded ${
+                    className={`relative overflow-visible w-full grid grid-cols-[26px_1fr] items-center gap-1 py-0.5 rounded ${
                       dk === selectedDate ? 'bg-[var(--primary-soft)]' : ''
-                    }`}
+                    } ${isToday ? 'ring-1 ring-rose-500/70' : ''}`}
                   >
-                    <span className="text-[10px] font-mono-num text-[var(--text-muted)] text-left">{idx + 1}</span>
+                    {isToday && (
+                      <span className="absolute -top-1 -left-1 z-10 pointer-events-none">
+                        <TodayPinIcon className="w-3 h-3" />
+                      </span>
+                    )}
+                    <span className="text-[10px] font-mono-num text-[var(--text-muted)] text-left pl-1">{idx + 1}</span>
                     <div className="h-4 bg-slate-100 dark:bg-slate-800 rounded-sm overflow-hidden">
                       {w > 0 && (
                         <div
@@ -1368,11 +1421,17 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                 31 baris pastel untuk menulis afirmasi positif harian
               </p>
             </div>
-            <div className="space-y-1 max-h-[520px] overflow-y-auto pr-1 boss-blur-target">
+            <div className="space-y-1 max-h-[520px] overflow-y-auto pr-1 pl-1 pt-1 boss-blur-target">
               {monthDaysArray.map((dk, idx) => {
                 const bg = PASTEL_AFFIRMATION_ROWS[idx % PASTEL_AFFIRMATION_ROWS.length];
+                const isToday = dk === liveTodayKey;
                 return (
-                  <div key={dk} className="grid grid-cols-[26px_1fr] items-center gap-2">
+                  <div key={dk} className="relative overflow-visible grid grid-cols-[26px_1fr] items-center gap-2">
+                    {isToday && (
+                      <span className="absolute -top-1 -left-1 z-10 pointer-events-none">
+                        <TodayPinIcon className="w-3.5 h-3.5" />
+                      </span>
+                    )}
                     <span className="text-[11px] font-mono-num text-[var(--text-muted)] text-right">
                       {idx + 1}
                     </span>
@@ -1380,9 +1439,11 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                       type="text"
                       value={workspace.logs[dk]?.affirmation || ''}
                       onChange={(e) => onUpdateLog(dk, {affirmation: e.target.value})}
-                      placeholder="Tulis afirmasi hari ini..."
+                      placeholder={isToday ? 'Afirmasi hari ini...' : 'Tulis afirmasi hari ini...'}
                       style={{backgroundColor: bg}}
-                      className="w-full px-3 py-1 rounded-md text-slate-900 font-caveat text-base border border-black/5 focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
+                      className={`w-full px-3 py-1 rounded-md text-slate-900 font-caveat text-base border focus:outline-none focus:ring-1 focus:ring-[var(--primary)] ${
+                        isToday ? 'border-rose-400 ring-1 ring-rose-300' : 'border-black/5'
+                      }`}
                     />
                   </div>
                 );

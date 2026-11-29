@@ -467,7 +467,7 @@ export const FinanceHub: React.FC<FinanceHubProps> = ({
               <input
                 type="number"
                 min={1}
-                step={100}
+                step={1}
                 value={txAmount}
                 onChange={(e) => setTxAmount(e.target.value)}
                 placeholder="50000"
@@ -710,7 +710,7 @@ export const FinanceHub: React.FC<FinanceHubProps> = ({
               <input
                 type="number"
                 min={1000}
-                step={5000}
+                step={1}
                 value={budgetLimit}
                 onChange={(e) => setBudgetLimit(e.target.value)}
                 placeholder="Batas Maksimal (Rp)"

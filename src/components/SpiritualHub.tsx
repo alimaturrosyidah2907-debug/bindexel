@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Save,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import type {
   CustomRitual,
   LinkedModuleId,
   ReligionMode,
+  TilawahEntry,
   TrackerLog,
   WorkspaceState,
 } from '../types/pixelbind';
@@ -30,6 +32,8 @@ interface SpiritualHubProps {
   onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
   onUpdateLog: (date: string, patch: Partial<TrackerLog>) => void;
   onSetCustomRituals: (rituals: CustomRitual[]) => void;
+  onSetTilawahEntries: (entries: TilawahEntry[]) => void;
+  onNotify?: (msg: string) => void;
   onJumpToCalendarAlarm?: (module: LinkedModuleId, label: string) => void;
 }
 
@@ -39,6 +43,8 @@ export const SpiritualHub: React.FC<SpiritualHubProps> = ({
   onUpdateProfile,
   onUpdateLog,
   onSetCustomRituals,
+  onSetTilawahEntries,
+  onNotify,
   onJumpToCalendarAlarm,
 }) => {
   const mode = workspace.profile.religionMode || 'islam';
@@ -56,6 +62,107 @@ export const SpiritualHub: React.FC<SpiritualHubProps> = ({
   const [editRitTitle, setEditRitTitle] = useState('');
   const [editRitEmoji, setEditRitEmoji] = useState('sparkles');
   const [editRitFreq, setEditRitFreq] = useState('Harian');
+
+  // Tilawah Al-Qur'an CRUD state
+  const tilawahEntries = workspace.tilawahEntries || [];
+  const [editingTilawahId, setEditingTilawahId] = useState<string | null>(null);
+  const [tilawahSurah, setTilawahSurah] = useState('');
+  const [tilawahJuz, setTilawahJuz] = useState(1);
+  const [tilawahAyahStart, setTilawahAyahStart] = useState(1);
+  const [tilawahAyahEnd, setTilawahAyahEnd] = useState(7);
+  const [tilawahPages, setTilawahPages] = useState(2);
+  const [tilawahNote, setTilawahNote] = useState('');
+
+  const syncDateTilawahToLog = (nextEntries: TilawahEntry[], targetDate: string) => {
+    const dayItems = nextEntries.filter((e) => e.date === targetDate);
+    const totalPages = dayItems.reduce((sum, e) => sum + (e.pages || 0), 0);
+    const latest = dayItems[0];
+    onUpdateLog(targetDate, {
+      tilawahPages: totalPages,
+      tilawahSurah: latest ? latest.surah : '',
+      tilawahAyah: latest ? latest.ayahEnd : 0,
+    });
+  };
+
+  const resetTilawahForm = () => {
+    setEditingTilawahId(null);
+    setTilawahSurah('');
+    setTilawahJuz(1);
+    setTilawahAyahStart(1);
+    setTilawahAyahEnd(7);
+    setTilawahPages(2);
+    setTilawahNote('');
+  };
+
+  const handleSaveTilawah = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanSurah = tilawahSurah.trim() || 'Al-Fatihah';
+    const start = Math.max(1, Math.min(300, Math.round(tilawahAyahStart || 1)));
+    const end = Math.max(start, Math.min(300, Math.round(tilawahAyahEnd || start)));
+    const juz = Math.max(1, Math.min(30, Math.round(tilawahJuz || 1)));
+    const pages = Math.max(1, Math.min(604, Math.round(tilawahPages || 1)));
+    const now = Date.now();
+
+    let nextEntries: TilawahEntry[];
+    let targetDate = selectedDate;
+    if (editingTilawahId) {
+      const existing = tilawahEntries.find((item) => item.id === editingTilawahId);
+      targetDate = existing?.date || selectedDate;
+      nextEntries = tilawahEntries.map((item) =>
+        item.id === editingTilawahId
+          ? {
+              ...item,
+              surah: cleanSurah,
+              juz,
+              ayahStart: start,
+              ayahEnd: end,
+              pages,
+              note: tilawahNote.trim() || undefined,
+            }
+          : item
+      );
+      onNotify?.(`Catatan tilawah ${cleanSurah} diperbarui.`);
+    } else {
+      const newItem: TilawahEntry = {
+        id: `til_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        date: selectedDate,
+        surah: cleanSurah,
+        juz,
+        ayahStart: start,
+        ayahEnd: end,
+        pages,
+        note: tilawahNote.trim() || undefined,
+        createdAtMs: now,
+      };
+      nextEntries = [newItem, ...tilawahEntries];
+      onNotify?.(`Tilawah ${cleanSurah} (${pages} lembar) tersimpan.`);
+    }
+
+    audioEngine.playClick();
+    onSetTilawahEntries(nextEntries);
+    syncDateTilawahToLog(nextEntries, targetDate);
+    resetTilawahForm();
+  };
+
+  const handleEditTilawah = (entry: TilawahEntry) => {
+    setEditingTilawahId(entry.id);
+    setTilawahSurah(entry.surah);
+    setTilawahJuz(entry.juz ?? 1);
+    setTilawahAyahStart(entry.ayahStart);
+    setTilawahAyahEnd(entry.ayahEnd);
+    setTilawahPages(entry.pages);
+    setTilawahNote(entry.note || '');
+  };
+
+  const handleDeleteTilawah = (entry: TilawahEntry) => {
+    const nextEntries = tilawahEntries.filter((x) => x.id !== entry.id);
+    onSetTilawahEntries(nextEntries);
+    syncDateTilawahToLog(nextEntries, entry.date);
+    if (editingTilawahId === entry.id) {
+      resetTilawahForm();
+    }
+    onNotify?.(`Catatan tilawah ${entry.surah} dihapus.`);
+  };
 
   // Meditation Gong Timer (Buddha / Universal)
   const [medMins, setMedMins] = useState(10);
@@ -281,59 +388,175 @@ export const SpiritualHub: React.FC<SpiritualHubProps> = ({
 
         {/* Right Panel: Tilawah / Meditation Gong / Prayer Wall + Custom Ritual */}
         <div className="lg:col-span-5 space-y-6">
-          {mode === 'islam' && (
-            <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <BookOpen className="w-4 h-4 text-[var(--primary)]" />
-                  <h3 className="text-sm font-semibold">Pelacak Tilawah Al-Qur&apos;an</h3>
+          {mode === 'islam' && (() => {
+            const totalTilawahPages = tilawahEntries.reduce((s, x) => s + (x.pages || 0), 0);
+            const latestTilawah = tilawahEntries[0];
+            return (
+              <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[var(--primary)]" />
+                    <h3 className="text-sm font-semibold">Pelacak Tilawah Al-Qur&apos;an</h3>
+                  </div>
+                  <span className="text-[11px] font-mono-num px-2 py-0.5 rounded-md bg-[var(--primary-soft)] text-[var(--primary)] font-semibold">
+                    Total: {totalTilawahPages} Lembar
+                  </span>
                 </div>
-                {(log.tilawahPages || log.tilawahSurah || log.tilawahAyah) ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateLog(selectedDate, {tilawahPages: 0, tilawahSurah: '', tilawahAyah: 0})
-                    }
-                    className="text-[11px] text-rose-600 hover:underline"
-                  >
-                    Reset
-                  </button>
-                ) : null}
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1">Lembar</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={log.tilawahPages || 0}
-                    onChange={(e) => onUpdateLog(selectedDate, {tilawahPages: Number(e.target.value)})}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1">Surat</label>
+
+                {latestTilawah && (
+                  <div className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Bookmark Terakhir:</span>
+                    <span className="font-semibold">
+                      QS. {latestTilawah.surah} : Ayat {latestTilawah.ayahEnd} (Juz {latestTilawah.juz})
+                    </span>
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveTilawah} className="space-y-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="col-span-2 sm:col-span-2">
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">Nama Surat</label>
+                      <input
+                        type="text"
+                        required
+                        value={tilawahSurah}
+                        onChange={(e) => setTilawahSurah(e.target.value)}
+                        placeholder="Misal: Al-Kahfi"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">Juz (1-30)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={tilawahJuz}
+                        onChange={(e) => setTilawahJuz(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">Ayat Mulai</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={300}
+                        value={tilawahAyahStart}
+                        onChange={(e) => setTilawahAyahStart(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">Ayat Selesai</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={300}
+                        value={tilawahAyahEnd}
+                        onChange={(e) => setTilawahAyahEnd(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">Lembar</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={604}
+                        value={tilawahPages}
+                        onChange={(e) => setTilawahPages(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
+                      />
+                    </div>
+                  </div>
+
                   <input
                     type="text"
-                    value={log.tilawahSurah || ''}
-                    onChange={(e) => onUpdateLog(selectedDate, {tilawahSurah: e.target.value})}
-                    placeholder="Al-Kahfi"
+                    value={tilawahNote}
+                    onChange={(e) => setTilawahNote(e.target.value)}
+                    placeholder="Catatan tadabbur singkat (opsional)..."
                     className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
                   />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1">Ayat</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={log.tilawahAyah || 0}
-                    onChange={(e) => onUpdateLog(selectedDate, {tilawahAyah: Number(e.target.value)})}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
-                  />
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold hover:opacity-90"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {editingTilawahId ? 'Simpan Perubahan' : 'Simpan Tilawah'}
+                    </button>
+                    {editingTilawahId && (
+                      <button
+                        type="button"
+                        onClick={resetTilawahForm}
+                        className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-medium"
+                      >
+                        Batal
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                <div className="space-y-2 max-h-56 overflow-y-auto pt-1">
+                  {tilawahEntries.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)] text-center py-3 border border-dashed border-[var(--border-subtle)] rounded-xl">
+                      Belum ada riwayat tilawah tersimpan. Isi form di atas lalu klik Simpan Tilawah.
+                    </p>
+                  ) : (
+                    tilawahEntries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-2 ${
+                          entry.date === selectedDate
+                            ? 'border-[var(--primary)]/50 bg-[var(--primary-soft)]/50'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold">QS. {entry.surah}</span>
+                            <span className="font-mono-num text-[11px] text-[var(--primary)] font-medium">
+                              Ayat {entry.ayahStart}-{entry.ayahEnd}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)] font-mono-num">
+                              · Juz {entry.juz} · {entry.pages} lbr
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[var(--text-muted)] font-mono-num">
+                            {entry.date}
+                            {entry.note ? ` — ${entry.note}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditTilawah(entry)}
+                            aria-label={`Edit tilawah ${entry.surah}`}
+                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--primary)]"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTilawah(entry)}
+                            aria-label={`Hapus tilawah ${entry.surah}`}
+                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {(mode === 'buddha' || mode === 'universal' || mode === 'hindu') && (
             <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-3">

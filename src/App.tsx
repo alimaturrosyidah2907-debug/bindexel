@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   BarChart3,
   BellOff,
+  BellRing,
   BookOpen,
   CalendarDays,
   Clock,
@@ -28,11 +29,11 @@ import {
   PanelLeftOpen,
   RotateCcw,
   Settings,
-  Shield,
   Sparkles,
   Sun,
   Trophy,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
@@ -40,6 +41,7 @@ import {AnalyticsDashboard} from './components/AnalyticsDashboard';
 import {BrandLogo} from './components/BrandLogo';
 import {CalendarAlarmHub} from './components/CalendarAlarmHub';
 import {ErrorBoundary} from './components/ErrorBoundary';
+import {FinanceHub} from './components/FinanceHub';
 import {LeaguesAndShop} from './components/LeaguesAndShop';
 import {PaywallModal} from './components/PaywallModal';
 import {OfflineIndicator} from './components/PWAComponents';
@@ -50,8 +52,15 @@ import {SettingsAndExtras} from './components/SettingsAndExtras';
 import {SpiritualHub} from './components/SpiritualHub';
 import {TrackersHub} from './components/TrackersHub';
 import {hexToDarker, hexToSoft, THEME_PRESETS} from './data/palettes';
-import {auth, signInWithGooglePopup, signOutUser, testConnection} from './firebase';
 import {
+  auth,
+  formatFirebaseAuthError,
+  signInWithGooglePopup,
+  signOutUser,
+  testConnection,
+} from './firebase';
+import {
+  clearLocalWorkspace,
   deleteInboxMsgCloud,
   loadLocalWorkspace,
   loadOrCreateCloudUser,
@@ -66,12 +75,15 @@ import type {
   CalendarEvent,
   CustomRitual,
   DreamItem,
+  FinanceBudget,
+  FinanceTransaction,
   HabitCalendar,
   JournalPage,
   LinkedModuleId,
   MainTabId,
   SavingsGoal,
   StudyGoal,
+  TilawahEntry,
   TrackerLog,
   UserProfile,
   WorkspaceState,
@@ -82,12 +94,23 @@ import {
   createEmptyWorkspaceData,
   getMilestoneReward,
   getTrialStatus,
-  isSingleAdminEmail,
+  OWNER_EMAIL,
   shouldTriggerAlarm,
+  shouldTriggerCalendarReminder,
+  shouldTriggerJournalReminder,
   toDateKey,
   toTimeKey,
 } from './utils/analytics';
 import {audioEngine} from './utils/audio';
+
+interface TopNotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  category: 'alarm' | 'calendar' | 'journal';
+  targetTab?: MainTabId;
+  createdAtMs: number;
+}
 
 const NAV_ITEMS: Array<{
   id: MainTabId;
@@ -98,6 +121,7 @@ const NAV_ITEMS: Array<{
   {id: 'dashboard', label: 'Analitik', mobileLabel: 'Analitik', icon: BarChart3},
   {id: 'calendar', label: 'Kalender & Alarm', mobileLabel: 'Kalender', icon: CalendarDays},
   {id: 'trackers', label: 'Trackers', mobileLabel: 'Tracker', icon: Grid2x2},
+  {id: 'finance', label: 'Keuangan', mobileLabel: 'Uang', icon: Wallet},
   {id: 'scrapbook', label: 'Scrapbook', mobileLabel: 'Jurnal', icon: BookOpen},
   {id: 'spiritual', label: 'Spiritual', mobileLabel: 'Ibadah', icon: Sparkles},
   {id: 'self_discovery', label: 'Kenali Diri', mobileLabel: 'Diriku', icon: Compass},
@@ -105,12 +129,19 @@ const NAV_ITEMS: Array<{
   {id: 'settings', label: 'Pengaturan', mobileLabel: 'Atur', icon: Settings},
 ];
 
-const MOBILE_PRIMARY_IDS: MainTabId[] = ['dashboard', 'calendar', 'trackers', 'scrapbook'];
-const MOBILE_DRAWER_IDS: MainTabId[] = ['spiritual', 'self_discovery', 'leagues_shop', 'settings'];
+const MOBILE_PRIMARY_IDS: MainTabId[] = ['dashboard', 'calendar', 'trackers', 'finance'];
+const MOBILE_DRAWER_IDS: MainTabId[] = [
+  'scrapbook',
+  'spiritual',
+  'self_discovery',
+  'leagues_shop',
+  'settings',
+];
 
 function BindexelWorkspace() {
   const [workspace, setWorkspace] = useState<WorkspaceState>(() => loadLocalWorkspace());
   const [activeTab, setActiveTab] = useState<MainTabId>('dashboard');
+  const [liveTodayKey, setLiveTodayKey] = useState<string>(() => toDateKey());
   const [selectedDate, setSelectedDate] = useState<string>(() => toDateKey());
   const [scrapbookTagFilter, setScrapbookTagFilter] = useState<string | null>(null);
   const [calendarPrefill, setCalendarPrefill] = useState<{
@@ -126,16 +157,55 @@ function BindexelWorkspace() {
   const [undoToast, setUndoToast] = useState<{label: string; undo: () => void} | null>(null);
   const [dismissedMemory, setDismissedMemory] = useState(false);
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
+  const [topNotifications, setTopNotifications] = useState<TopNotificationItem[]>([]);
 
   const syncTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const lastEscTimeRef = useRef<number>(0);
   const alarmsRef = useRef<AlarmItem[]>(workspace.alarms);
+  const eventsRef = useRef<CalendarEvent[]>(workspace.calendarEvents);
+  const profileRef = useRef<UserProfile>(workspace.profile);
+  const liveTodayRef = useRef<string>(liveTodayKey);
+  const triggeredCalendarStampsRef = useRef<Set<string>>(new Set());
+  const lastJournalReminderStampRef = useRef<string>('');
 
   useEffect(() => {
     alarmsRef.current = workspace.alarms;
   }, [workspace.alarms]);
+
+  useEffect(() => {
+    eventsRef.current = workspace.calendarEvents;
+  }, [workspace.calendarEvents]);
+
+  useEffect(() => {
+    profileRef.current = workspace.profile;
+  }, [workspace.profile]);
+
+  useEffect(() => {
+    liveTodayRef.current = liveTodayKey;
+  }, [liveTodayKey]);
+
+  // Real-time midnight ticker so today's date pin follows immediately at 00:00
+  useEffect(() => {
+    const syncToday = () => {
+      const current = toDateKey();
+      if (current !== liveTodayRef.current) {
+        const previous = liveTodayRef.current;
+        liveTodayRef.current = current;
+        setLiveTodayKey(current);
+        setSelectedDate((prevSel) => (prevSel === previous ? current : prevSel));
+      }
+    };
+    const timer = window.setInterval(syncToday, 15000);
+    window.addEventListener('visibilitychange', syncToday);
+    window.addEventListener('focus', syncToday);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('visibilitychange', syncToday);
+      window.removeEventListener('focus', syncToday);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -148,6 +218,38 @@ function BindexelWorkspace() {
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     undoTimerRef.current = window.setTimeout(() => setUndoToast(null), 8000);
   }, []);
+
+  const pushTopNotification = useCallback(
+    (item: Omit<TopNotificationItem, 'id' | 'createdAtMs'>) => {
+      const id = `topnotif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const nextItem: TopNotificationItem = {
+        ...item,
+        id,
+        createdAtMs: Date.now(),
+      };
+      setTopNotifications((prev) => [nextItem, ...prev].slice(0, 3));
+      window.setTimeout(() => {
+        setTopNotifications((prev) => prev.filter((n) => n.id !== id));
+      }, 12000);
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          const nativeNotif = new Notification(item.title, {
+            body: item.body,
+            tag: id,
+          });
+          nativeNotif.onclick = () => {
+            window.focus();
+            if (item.targetTab) setActiveTab(item.targetTab);
+            nativeNotif.close();
+          };
+        } catch {
+          // Ignore notification restrictions in embedded iframes
+        }
+      }
+    },
+    []
+  );
 
   // Apply dynamic theme CSS variables + dark mode class
   useEffect(() => {
@@ -226,8 +328,11 @@ function BindexelWorkspace() {
               ...(cloudData.dreams ? {dreams: cloudData.dreams} : {}),
               ...(cloudData.studyGoals ? {studyGoals: cloudData.studyGoals} : {}),
               ...(cloudData.customRituals ? {customRituals: cloudData.customRituals} : {}),
+              ...(cloudData.tilawahEntries ? {tilawahEntries: cloudData.tilawahEntries} : {}),
               ...(cloudData.calendarEvents ? {calendarEvents: cloudData.calendarEvents} : {}),
               ...(cloudData.alarms ? {alarms: cloudData.alarms} : {}),
+              ...(cloudData.financeTransactions ? {financeTransactions: cloudData.financeTransactions} : {}),
+              ...(cloudData.financeBudgets ? {financeBudgets: cloudData.financeBudgets} : {}),
               ...(cloudData.inbox ? {inbox: cloudData.inbox} : {}),
               ...(cloudData.leagueEntries ? {leagueEntries: cloudData.leagueEntries} : {}),
             };
@@ -274,45 +379,79 @@ function BindexelWorkspace() {
     [authUser]
   );
 
-  // Connected Live Alarm Scheduler (checks every 10 seconds)
+  // Connected Live Alarm, Calendar Reminder & Daily Journaling Reminder Scheduler (every 10 seconds)
   useEffect(() => {
-    const checkAlarms = () => {
+    const checkSchedules = () => {
       const now = new Date();
-      const due = alarmsRef.current.find((a) => shouldTriggerAlarm(a, now));
-      if (!due) return;
+      const dateStr = toDateKey(now);
+      const timeStr = toTimeKey(now);
 
-      const trigKey = `${toDateKey(now)} ${toTimeKey(now)}`;
-      commitWorkspace((prev) => ({
-        ...prev,
-        alarms: prev.alarms.map((a) =>
-          a.id === due.id
-            ? {
-                ...a,
-                lastTriggeredKey: trigKey,
-                enabled: a.daysOfWeek.length === 0 && a.date ? false : a.enabled,
-              }
-            : a
-        ),
-      }));
+      // 1. Alarms
+      const dueAlarm = alarmsRef.current.find((a) => shouldTriggerAlarm(a, now));
+      if (dueAlarm) {
+        const trigKey = `${dateStr} ${timeStr}`;
+        commitWorkspace((prev) => ({
+          ...prev,
+          alarms: prev.alarms.map((a) =>
+            a.id === dueAlarm.id
+              ? {
+                  ...a,
+                  lastTriggeredKey: trigKey,
+                  enabled: a.daysOfWeek.length === 0 && a.date ? false : a.enabled,
+                }
+              : a
+          ),
+        }));
 
-      setRingingAlarm(due);
-      audioEngine.playAlarmRing(due.soundType, true);
+        setRingingAlarm(dueAlarm);
+        audioEngine.playAlarmRing(dueAlarm.soundType, true);
+        pushTopNotification({
+          title: `Alarm Bindexel · ${dueAlarm.time}`,
+          body: dueAlarm.label,
+          category: 'alarm',
+          targetTab: dueAlarm.linkedModule,
+        });
+      }
 
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try {
-          new Notification(`Bindexel Alarm · ${due.time}`, {
-            body: due.label,
+      // 2. Calendar Event Reminders
+      for (const ev of eventsRef.current) {
+        if (shouldTriggerCalendarReminder(ev, now, triggeredCalendarStampsRef.current)) {
+          triggeredCalendarStampsRef.current.add(`${ev.id}@${dateStr} ${timeStr}`);
+          audioEngine.playClick();
+          pushTopNotification({
+            title: `Pengingat Agenda · ${ev.time || timeStr}`,
+            body: ev.note ? `${ev.title} — ${ev.note}` : ev.title,
+            category: 'calendar',
+            targetTab: ev.linkedModule || 'calendar',
           });
-        } catch {
-          // Ignore browser notification restrictions inside iframes
         }
+      }
+
+      // 3. Daily Journaling Reminder
+      const prof = profileRef.current;
+      if (
+        shouldTriggerJournalReminder(
+          prof.journalReminderEnabled,
+          prof.journalReminderTime,
+          now,
+          lastJournalReminderStampRef.current
+        )
+      ) {
+        lastJournalReminderStampRef.current = `${dateStr} ${timeStr}`;
+        audioEngine.playClick();
+        pushTopNotification({
+          title: `Waktunya Journaling · ${prof.journalReminderTime || timeStr}`,
+          body: 'Luangkan waktu sejenak untuk menulis rasa syukur & catatan harian di Bindexel.',
+          category: 'journal',
+          targetTab: 'scrapbook',
+        });
       }
     };
 
-    checkAlarms();
-    const timer = window.setInterval(checkAlarms, 10000);
+    checkSchedules();
+    const timer = window.setInterval(checkSchedules, 10000);
     return () => window.clearInterval(timer);
-  }, [commitWorkspace]);
+  }, [commitWorkspace, pushTopNotification]);
 
   // Helper to apply daily streak & Spark Coins reward upon meaningful user action
   const applyActivityProgress = (profile: UserProfile): UserProfile => {
@@ -480,6 +619,17 @@ function BindexelWorkspace() {
     [commitWorkspace]
   );
 
+  const handleSetTilawahEntries = useCallback(
+    (tilawahEntries: TilawahEntry[]) => {
+      commitWorkspace((prev) => ({
+        ...prev,
+        profile: applyActivityProgress(prev.profile),
+        tilawahEntries,
+      }));
+    },
+    [commitWorkspace]
+  );
+
   const handleSetCalendarEvents = useCallback(
     (calendarEvents: CalendarEvent[]) => {
       commitWorkspace((prev) => ({...prev, calendarEvents}));
@@ -490,6 +640,24 @@ function BindexelWorkspace() {
   const handleSetAlarms = useCallback(
     (alarms: AlarmItem[]) => {
       commitWorkspace((prev) => ({...prev, alarms}));
+    },
+    [commitWorkspace]
+  );
+
+  const handleSetFinanceTransactions = useCallback(
+    (financeTransactions: FinanceTransaction[]) => {
+      commitWorkspace((prev) => ({
+        ...prev,
+        profile: applyActivityProgress(prev.profile),
+        financeTransactions,
+      }));
+    },
+    [commitWorkspace]
+  );
+
+  const handleSetFinanceBudgets = useCallback(
+    (financeBudgets: FinanceBudget[]) => {
+      commitWorkspace((prev) => ({...prev, financeBudgets}));
     },
     [commitWorkspace]
   );
@@ -540,7 +708,7 @@ function BindexelWorkspace() {
     const empty = createEmptyWorkspaceData();
     commitWorkspace((prev) => {
       if (authUser && authUser.email) {
-        const isOwner = isSingleAdminEmail(authUser.email);
+        const isOwnerAccount = authUser.email.toLowerCase() === OWNER_EMAIL.toLowerCase();
         return {
           ...empty,
           systemConfig: prev.systemConfig,
@@ -548,8 +716,8 @@ function BindexelWorkspace() {
             ...empty.profile,
             uid: authUser.uid,
             email: authUser.email,
-            role: isOwner ? 'owner' : 'user',
-            isPremium: prev.profile.isPremium || isOwner,
+            role: isOwnerAccount ? 'owner' : 'user',
+            isPremium: prev.profile.isPremium || isOwnerAccount,
             createdAtMs: prev.profile.createdAtMs,
             nickname: prev.profile.nickname,
             fullName: prev.profile.fullName,
@@ -595,10 +763,30 @@ function BindexelWorkspace() {
   const handleGoogleSignIn = async () => {
     try {
       await signInWithGooglePopup();
-      showToast('Berhasil masuk dengan Google Cloud!');
+      showToast('Berhasil masuk dengan akun Google!');
     } catch (err) {
       console.warn('Google sign-in cancelled or failed:', err);
-      showToast('Login Google dibatalkan atau terblokir popup.');
+      showToast(formatFirebaseAuthError(err));
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      if (authUser && authUser.uid !== 'demo-user') {
+        await syncWorkspaceToCloud(authUser.uid, workspace).catch(() => {});
+      }
+      await signOutUser();
+      clearLocalWorkspace();
+      setWorkspace(createEmptyWorkspaceData());
+      setSelectedDate(toDateKey());
+      showToast('Berhasil keluar dari akun Google.');
+    } catch (err) {
+      console.warn('Sign out error:', err);
+      showToast('Gagal keluar dari sesi Google.');
     }
   };
 
@@ -624,7 +812,6 @@ function BindexelWorkspace() {
   const flame = computeFlameStatus(workspace.profile.streakCount, workspace.profile.lastActiveDate);
   const trialStatus = getTrialStatus(workspace.profile);
   const enabledAlarmsCount = workspace.alarms.filter((a) => a.enabled).length;
-  const isSingleAdmin = isSingleAdminEmail(authUser?.email);
   const activeNavMeta = NAV_ITEMS.find((i) => i.id === activeTab) || NAV_ITEMS[0];
   const isMobileDrawerTab = MOBILE_DRAWER_IDS.includes(activeTab);
 
@@ -639,7 +826,7 @@ function BindexelWorkspace() {
         <div className="max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center space-y-3">
           <h1 className="text-lg font-bold text-rose-600">Akun Dinonaktifkan Sementara</h1>
           <p className="text-sm text-[var(--text-muted)]">
-            Silakan hubungi Admin RosseStudio via WhatsApp untuk bantuan aktivasi ulang.
+            Akses akun ini sedang ditangguhkan sementara. Hubungi dukungan resmi RosseStudio Developer untuk bantuan aktivasi ulang.
           </p>
         </div>
       </div>
@@ -717,38 +904,17 @@ function BindexelWorkspace() {
           })}
         </nav>
 
-        {/* Bottom Actor Card (2 Actors: User vs 1 Exclusive Admin) */}
-        <div className="p-3 border-t border-[var(--border-subtle)] space-y-2">
-          {!sidebarCollapsed ? (
-            <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-[var(--text-muted)]">Peran Aktif</span>
-                <span className="font-semibold text-[var(--primary)]">
-                  {isSingleAdmin ? 'Admin Utama' : 'Pengguna'}
-                </span>
-              </div>
-              {isSingleAdmin && (
-                <a
-                  href="./admin.html"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-[11px] font-semibold"
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>Portal Admin</span>
-                </a>
-              )}
+        {/* Bottom Workspace Tagline */}
+        {!sidebarCollapsed && (
+          <div className="p-3 border-t border-[var(--border-subtle)]">
+            <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <p className="text-[11px] font-semibold text-[var(--primary)]">Bindexel Cloud Sync</p>
+              <p className="text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
+                {authUser ? authUser.email : 'Mode Tamu Lokal'}
+              </p>
             </div>
-          ) : (
-            isSingleAdmin && (
-              <a
-                href="./admin.html"
-                title="Portal Admin Eksklusif"
-                className="w-full flex items-center justify-center p-2 rounded-xl bg-[var(--primary)] text-white"
-              >
-                <Shield className="w-4 h-4" />
-              </a>
-            )
-          )}
-        </div>
+          </div>
+        )}
       </aside>
 
       {/* Right Workspace Column */}
@@ -789,7 +955,7 @@ function BindexelWorkspace() {
               <div className="hidden lg:flex items-center gap-3 min-w-0">
                 <span className="text-sm font-semibold truncate">{activeNavMeta.label}</span>
                 <span className="text-xs text-[var(--text-muted)] font-mono-num">
-                  {toDateKey()}
+                  {liveTodayKey}
                 </span>
               </div>
             </div>
@@ -851,13 +1017,13 @@ function BindexelWorkspace() {
               {authUser ? (
                 <button
                   type="button"
-                  onClick={() => void signOutUser()}
-                  title={`Masuk sebagai ${authUser.email} (${isSingleAdmin ? 'Admin Utama' : 'Pengguna'})`}
+                  onClick={() => void handleGoogleSignOut()}
+                  title={`Masuk sebagai ${authUser.email} — Klik untuk keluar`}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium whitespace-nowrap shrink-0 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
                   <span className="hidden sm:inline max-w-[110px] truncate">
-                    {isSingleAdmin ? 'Admin' : workspace.profile.nickname}
+                    {workspace.profile.nickname}
                   </span>
                   <LogOut className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                 </button>
@@ -904,14 +1070,6 @@ function BindexelWorkspace() {
               );
             })}
           </div>
-          {isSingleAdmin && (
-            <a
-              href="./admin.html"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
-            >
-              <Shield className="w-3.5 h-3.5" /> Admin
-            </a>
-          )}
         </div>
 
         {/* Main Content Container */}
@@ -987,6 +1145,7 @@ function BindexelWorkspace() {
               {activeTab === 'dashboard' && (
                 <AnalyticsDashboard
                   workspace={workspace}
+                  todayKey={liveTodayKey}
                   onJumpToTrackerDate={(dk) => {
                     setSelectedDate(dk);
                     selectTab('trackers');
@@ -999,7 +1158,7 @@ function BindexelWorkspace() {
                   onJumpToCalendar={() => selectTab('calendar')}
                   onJumpToScrapbook={() => selectTab('scrapbook')}
                   onQuickLogToday={(patch) => {
-                    handleUpdateLog(toDateKey(), patch);
+                    handleUpdateLog(liveTodayKey, patch);
                     showToast('Catatan cepat hari ini diperbarui.');
                   }}
                 />
@@ -1012,9 +1171,18 @@ function BindexelWorkspace() {
                   onSelectDate={setSelectedDate}
                   onSetCalendarEvents={handleSetCalendarEvents}
                   onSetAlarms={handleSetAlarms}
+                  onUpdateProfile={handleUpdateProfile}
                   onNavigateModule={(tab) => selectTab(tab)}
                   onSoftDeleteToast={showSoftDeleteToast}
                   onNotify={showToast}
+                  onTestTopNotification={() =>
+                    pushTopNotification({
+                      title: 'Pengingat Bindexel Aktif',
+                      body: 'Notifikasi di bagian atas layar & pengingat perangkat sudah terhubung.',
+                      category: 'calendar',
+                      targetTab: 'calendar',
+                    })
+                  }
                   prefillModule={calendarPrefill?.module || null}
                   prefillLabel={calendarPrefill?.label || null}
                 />
@@ -1024,6 +1192,7 @@ function BindexelWorkspace() {
                 <TrackersHub
                   workspace={workspace}
                   selectedDate={selectedDate}
+                  todayKey={liveTodayKey}
                   onSelectDate={setSelectedDate}
                   onUpdateLog={handleUpdateLog}
                   onDeleteLog={handleDeleteLog}
@@ -1034,6 +1203,17 @@ function BindexelWorkspace() {
                   onSoftDeleteToast={showSoftDeleteToast}
                   onOpenSpiritual={() => selectTab('spiritual')}
                   onJumpToCalendarAlarm={handleJumpToCalendarAlarm}
+                />
+              )}
+
+              {activeTab === 'finance' && (
+                <FinanceHub
+                  transactions={workspace.financeTransactions || []}
+                  budgets={workspace.financeBudgets || []}
+                  todayKey={liveTodayKey}
+                  onChangeTransactions={handleSetFinanceTransactions}
+                  onChangeBudgets={handleSetFinanceBudgets}
+                  onSoftDeleteToast={showSoftDeleteToast}
                 />
               )}
 
@@ -1054,6 +1234,8 @@ function BindexelWorkspace() {
                   onUpdateProfile={handleUpdateProfile}
                   onUpdateLog={handleUpdateLog}
                   onSetCustomRituals={handleSetCustomRituals}
+                  onSetTilawahEntries={handleSetTilawahEntries}
+                  onNotify={showToast}
                   onJumpToCalendarAlarm={handleJumpToCalendarAlarm}
                 />
               )}
@@ -1064,6 +1246,7 @@ function BindexelWorkspace() {
                   onUpdateProfile={handleUpdateProfile}
                   onSetDreams={handleSetDreams}
                   onSoftDeleteToast={showSoftDeleteToast}
+                  onNotify={showToast}
                 />
               )}
 
@@ -1079,12 +1262,7 @@ function BindexelWorkspace() {
               {activeTab === 'settings' && (
                 <SettingsAndExtras
                   workspace={workspace}
-                  isSingleAdmin={isSingleAdmin}
                   onUpdateProfile={handleUpdateProfile}
-                  onImportWorkspace={(next) => {
-                    commitWorkspace(() => next);
-                    showToast('Workspace berhasil dipulihkan!');
-                  }}
                   onMarkInboxRead={handleMarkInboxRead}
                   onDeleteInboxMsg={handleDeleteInboxMsg}
                   onClearInbox={handleClearInbox}
@@ -1139,7 +1317,7 @@ function BindexelWorkspace() {
         </button>
       </nav>
 
-      {/* Mobile Slide-up Drawer for secondary modules + Single-Admin Portal link */}
+      {/* Mobile Slide-up Drawer for secondary modules */}
       <AnimatePresence>
         {mobileMenuOpen && (
           <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end">
@@ -1161,7 +1339,7 @@ function BindexelWorkspace() {
                 <div>
                   <p className="text-sm font-bold">Modul &amp; Pengaturan Bindexel</p>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    Peran Aktif: {isSingleAdmin ? 'Admin Utama (1 Akun)' : 'Pengguna'}
+                    {authUser ? authUser.email : 'Ruang Kerja Personal'}
                   </p>
                 </div>
                 <button
@@ -1209,16 +1387,6 @@ function BindexelWorkspace() {
                   )}
                   <span>{workspace.profile.darkMode ? 'Mode Terang' : 'Mode Gelap'}</span>
                 </button>
-
-                {isSingleAdmin && (
-                  <a
-                    href="./admin.html"
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
-                  >
-                    <Shield className="w-4 h-4" />
-                    <span>Portal Admin</span>
-                  </a>
-                )}
               </div>
             </motion.div>
           </div>
@@ -1246,6 +1414,55 @@ function BindexelWorkspace() {
 
       {/* Offline Status Toast */}
       <OfflineIndicator />
+
+      {/* Top Floating Banner Stack (Agenda, Pengingat Jurnal & Alarm) */}
+      {topNotifications.length > 0 && (
+        <div
+          role="region"
+          aria-label="Notifikasi Bindexel di Atas Layar"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,440px)] space-y-2 pointer-events-none"
+        >
+          {topNotifications.map((notif) => (
+            <div
+              key={notif.id}
+              className="pointer-events-auto rounded-2xl border border-[var(--primary)]/40 bg-[var(--bg-card)]/95 backdrop-blur-md shadow-xl p-3.5 flex items-start gap-3"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
+                <BellRing className="w-4 h-4" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-[var(--text-main)] truncate">{notif.title}</p>
+                <p className="text-xs text-[var(--text-muted)] line-clamp-2 mt-0.5">{notif.body}</p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {notif.targetTab && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectTab(notif.targetTab!);
+                      setTopNotifications((prev) => prev.filter((x) => x.id !== notif.id));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[var(--primary)] text-white text-[11px] font-semibold"
+                  >
+                    Buka
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTopNotifications((prev) => prev.filter((x) => x.id !== notif.id))
+                  }
+                  aria-label="Tutup notifikasi atas"
+                  className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Standard Toast Notification */}
       {toastMsg && (

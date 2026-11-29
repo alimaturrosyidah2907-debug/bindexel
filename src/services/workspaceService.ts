@@ -27,6 +27,7 @@ import type {
   SavingsGoal,
   StudyGoal,
   SystemConfig,
+  TilawahEntry,
   TrackerLog,
   UserProfile,
   WorkspaceState,
@@ -82,6 +83,7 @@ export function loadLocalWorkspace(): WorkspaceState {
       dreams: Array.isArray(parsed.dreams) ? parsed.dreams : [],
       studyGoals: Array.isArray(parsed.studyGoals) ? parsed.studyGoals : [],
       customRituals: Array.isArray(parsed.customRituals) ? parsed.customRituals : [],
+      tilawahEntries: Array.isArray(parsed.tilawahEntries) ? parsed.tilawahEntries : [],
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
       alarms: Array.isArray(parsed.alarms) ? parsed.alarms : [],
       financeTransactions: Array.isArray(parsed.financeTransactions) ? parsed.financeTransactions : [],
@@ -101,6 +103,16 @@ export function saveLocalWorkspace(state: WorkspaceState): void {
     window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
     console.warn('localStorage save warning:', err);
+  }
+}
+
+export function clearLocalWorkspace(): void {
+  knownCloudDocIds.clear();
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LOCAL_STORAGE_KEY);
+  } catch (err) {
+    console.warn('localStorage clear warning:', err);
   }
 }
 
@@ -255,6 +267,7 @@ export async function loadOrCreateCloudUser(
     dreamsSnap,
     studySnap,
     ritualSnap,
+    tilawahSnap,
     eventsSnap,
     alarmsSnap,
     financeTxSnap,
@@ -281,6 +294,9 @@ export async function loadOrCreateCloudUser(
     ),
     getDocs(collection(db, `users/${uid}/customRituals`)).catch((e) =>
       handleFirestoreError(e, OperationType.LIST, `users/${uid}/customRituals`)
+    ),
+    getDocs(collection(db, `users/${uid}/tilawahEntries`)).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, `users/${uid}/tilawahEntries`)
     ),
     getDocs(collection(db, `users/${uid}/calendarEvents`)).catch((e) =>
       handleFirestoreError(e, OperationType.LIST, `users/${uid}/calendarEvents`)
@@ -428,6 +444,26 @@ export async function loadOrCreateCloudUser(
     });
   });
 
+  const knownTilawah = getKnownSet(uid, 'tilawahEntries');
+  knownTilawah.clear();
+  const tilawahEntries: TilawahEntry[] = [];
+  tilawahSnap.forEach((d) => {
+    knownTilawah.add(d.id);
+    const val = d.data();
+    tilawahEntries.push({
+      id: d.id,
+      date: val.date || '',
+      surah: val.surah || 'Al-Fatihah',
+      ayahStart: typeof val.ayahStart === 'number' ? val.ayahStart : 1,
+      ayahEnd: typeof val.ayahEnd === 'number' ? val.ayahEnd : 7,
+      juz: typeof val.juz === 'number' ? val.juz : 1,
+      pages: typeof val.pages === 'number' ? val.pages : 1,
+      note: val.note || undefined,
+      createdAtMs: val.createdAt?.toMillis ? val.createdAt.toMillis() : Date.now(),
+    });
+  });
+  tilawahEntries.sort((a, b) => b.createdAtMs - a.createdAtMs);
+
   const knownEvents = getKnownSet(uid, 'calendarEvents');
   knownEvents.clear();
   const calendarEvents: CalendarEvent[] = [];
@@ -531,6 +567,7 @@ export async function loadOrCreateCloudUser(
     dreams,
     studyGoals,
     customRituals,
+    tilawahEntries,
     calendarEvents,
     alarms,
     financeTransactions,
@@ -755,6 +792,18 @@ export async function syncWorkspaceToCloud(uid: string, state: WorkspaceState): 
     frequency: (r.frequency || 'Harian').slice(0, 40),
     completedDates: (r.completedDates || []).slice(0, 400),
     answered: Boolean(r.answered),
+  }));
+
+  // 7b. Tilawah Entries
+  enqueueCollectionSync('tilawahEntries', state.tilawahEntries || [], (t, isNew) => ({
+    uid,
+    date: (t.date || '').slice(0, 20),
+    surah: (t.surah || 'Al-Fatihah').slice(0, 80),
+    ayahStart: Math.max(1, Math.min(300, Math.round(t.ayahStart || 1))),
+    ayahEnd: Math.max(1, Math.min(300, Math.round(t.ayahEnd || 1))),
+    juz: Math.max(1, Math.min(30, Math.round(t.juz || 1))),
+    pages: Math.max(1, Math.min(604, Math.round(t.pages || 1))),
+    ...(t.note ? {note: t.note.slice(0, 240)} : isNew ? {} : {note: deleteField()}),
   }));
 
   // 8. Calendar Events

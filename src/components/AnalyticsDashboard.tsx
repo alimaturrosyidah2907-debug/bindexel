@@ -34,6 +34,7 @@ import {ModuleIcon} from './ModuleIcon';
 
 interface AnalyticsDashboardProps {
   workspace: WorkspaceState;
+  todayKey?: string;
   onJumpToTrackerDate: (dateKey: string) => void;
   onFilterByTag: (tag: string) => void;
   onDeleteLog: (dateKey: string) => void;
@@ -41,6 +42,19 @@ interface AnalyticsDashboardProps {
   onJumpToScrapbook: () => void;
   onQuickLogToday?: (patch: Partial<TrackerLog>) => void;
 }
+
+const TodayPinIcon: React.FC<{className?: string}> = ({className = 'w-3 h-3'}) => (
+  <svg
+    viewBox="0 0 18 18"
+    aria-label="Penanda hari ini"
+    className={`pointer-events-none drop-shadow-sm ${className}`}
+  >
+    <circle cx="6.5" cy="5.5" r="4.2" fill="#EF4444" stroke="#FFFFFF" strokeWidth="1.2" />
+    <circle cx="5.2" cy="4.2" r="1.2" fill="#FCA5A5" />
+    <path d="M9.2 8.2 L14.5 13.5" stroke="#1E293B" strokeWidth="1.8" strokeLinecap="round" />
+    <circle cx="14.5" cy="13.5" r="1.1" fill="#0F172A" />
+  </svg>
+);
 
 type RangeFilter = 7 | 30 | 90 | 'all';
 type CorrelationPair = 'sleep_mood' | 'steps_mood' | 'sleep_anxiety' | 'veggie_mood';
@@ -60,6 +74,7 @@ const MOOD_LEVELS: Array<{lvl: 1 | 2 | 3 | 4 | 5; label: string}> = [
 
 export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   workspace,
+  todayKey: todayKeyProp,
   onJumpToTrackerDate,
   onFilterByTag,
   onDeleteLog,
@@ -67,12 +82,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   onJumpToScrapbook,
   onQuickLogToday,
 }) => {
+  const todayKey = todayKeyProp || toDateKey();
   const [range, setRange] = useState<RangeFilter>(30);
   const [corrPair, setCorrPair] = useState<CorrelationPair>('sleep_mood');
   const [mosaicLayer, setMosaicLayer] = useState<MosaicLayer>('mood');
   const [rhythmMode, setRhythmMode] = useState<RhythmViewMode>('area');
   const [activeRing, setActiveRing] = useState<RingKey | null>(null);
-  const [selectedDay, setSelectedDay] = useState<string>(toDateKey(new Date()));
+  const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [hoveredPoint, setHoveredPoint] = useState<{
     date: string;
     xLabel: string;
@@ -199,7 +215,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const activeHabits = workspace.habits.filter((h) => !h.deletedAt);
   const activeSavings = workspace.savingsGoals.filter((g) => !g.deletedAt);
   const activePages = workspace.journalPages.filter((p) => !p.deletedAt);
-  const todayKey = toDateKey();
   const todayLog = workspace.logs[todayKey];
   const todayEvents = useMemo(
     () => getEventsForDate(workspace.calendarEvents, todayKey),
@@ -227,7 +242,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   }> = [
     {
       key: 'mood',
-      label: 'Keseimbangan Mood',
+      label: 'Mood Harian',
       pct: rings.moodPct,
       valueLabel: summary.avgMood ? `${summary.avgMood} / 5.0` : 'Belum ada data',
       radius: 68,
@@ -251,7 +266,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     },
     {
       key: 'activity',
-      label: 'Aktivitas Harian',
+      label: 'Langkah Harian',
       pct: rings.activityPct,
       valueLabel: summary.avgSteps ? `${summary.avgSteps.toLocaleString('id-ID')} langkah` : 'Belum ada data',
       radius: 26,
@@ -521,10 +536,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4">
+          <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-3.5">
             {/* Concentric SVG Rings */}
-            <div className="relative w-40 h-40 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 160 160" className="w-40 h-40 -rotate-90" role="img" aria-label="Indeks Keseimbangan Wellness Rings">
+            <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 160 160" className="w-36 h-36 -rotate-90" role="img" aria-label="Indeks Keseimbangan Wellness Rings">
                 {ringItems.map((ring) => {
                   const circ = 2 * Math.PI * ring.radius;
                   const dashOffset = circ - (ring.pct / 100) * circ;
@@ -940,18 +955,27 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                         const dk = `${activeYear}-${String(mIdx + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
                         const color = getMosaicColor(dk);
                         const isSel = selectedDay === dk;
+                        const isToday = dk === todayKey;
                         return (
                           <button
                             key={dk}
                             type="button"
                             onClick={() => setSelectedDay(dk)}
-                            aria-label={`Inspeksi tanggal ${dk}`}
-                            title={`${dk}${color ? ' (Tercatat)' : ' (Kosong)'}`}
+                            aria-label={`Inspeksi tanggal ${dk}${isToday ? ' (Hari Ini)' : ''}`}
+                            title={`${dk}${isToday ? ' — Hari Ini' : ''}${color ? ' (Tercatat)' : ' (Kosong)'}`}
                             style={{backgroundColor: color || undefined}}
-                            className={`h-4 w-full rounded-[3px] transition-transform hover:scale-110 ${
+                            className={`relative overflow-visible h-4 w-full rounded-[3px] transition-transform hover:scale-110 ${
                               color ? '' : 'bg-slate-100 dark:bg-slate-800'
-                            } ${isSel ? 'ring-2 ring-[var(--primary)] ring-offset-1' : ''}`}
-                          />
+                            } ${isSel ? 'ring-2 ring-[var(--primary)] ring-offset-1' : ''} ${
+                              isToday ? 'ring-1 ring-rose-500/80' : ''
+                            }`}
+                          >
+                            {isToday && (
+                              <span className="absolute -top-1.5 -left-1.5 z-10 pointer-events-none">
+                                <TodayPinIcon className="w-3 h-3" />
+                              </span>
+                            )}
+                          </button>
                         );
                       })}
                     </div>

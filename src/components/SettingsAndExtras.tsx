@@ -8,18 +8,15 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import {THEME_PRESETS} from '../data/palettes';
 import type {ThemePresetId, WorkspaceState} from '../types/pixelbind';
 import {computeAnalyticsSummary} from '../utils/analytics';
 import {BrandLogo} from './BrandLogo';
-import {PWAInstallButton} from './PWAComponents';
 
 interface SettingsAndExtrasProps {
   workspace: WorkspaceState;
   onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
-  onImportWorkspace: (next: WorkspaceState) => void;
   onMarkInboxRead: (id: string) => void;
   onDeleteInboxMsg: (id: string) => void;
   onClearInbox: () => void;
@@ -30,7 +27,6 @@ interface SettingsAndExtrasProps {
 export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
   workspace,
   onUpdateProfile,
-  onImportWorkspace,
   onMarkInboxRead,
   onDeleteInboxMsg,
   onClearInbox,
@@ -40,32 +36,6 @@ export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
   const {profile} = workspace;
   const [censorSavingsInWrapped, setCensorSavingsInWrapped] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
-
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(workspace, null, 2)], {type: 'application/json'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `bindexel-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as WorkspaceState;
-      if (parsed && parsed.profile && parsed.logs) {
-        onImportWorkspace(parsed);
-        onNotify('Backup data berhasil dipulihkan!');
-      }
-    } catch {
-      onNotify('Format file JSON backup tidak valid.');
-    }
-    e.target.value = '';
-  };
 
   const handleGenerateMonthlyWrapped = () => {
     const summary = computeAnalyticsSummary(
@@ -205,7 +175,7 @@ export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
         </div>
       </section>
 
-      {/* Monthly Wrapped Generator & Backup */}
+      {/* Monthly Wrapped Generator & Workspace Reset */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
           <div className="flex items-center gap-2">
@@ -233,32 +203,13 @@ export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
           </button>
         </div>
 
-        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
-          <h2 className="text-base font-semibold">Privasi Liga, PWA &amp; Backup Data (.json)</h2>
-          <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs cursor-pointer">
-            <span>Sembunyikan profil saya dari Papan Liga (Mode Fokus Tenang)</span>
-            <input
-              type="checkbox"
-              checked={profile.hideFromLeague}
-              onChange={(e) => onUpdateProfile({hideFromLeague: e.target.checked})}
-              className="accent-[var(--primary)]"
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-medium"
-            >
-              <Download className="w-3.5 h-3.5" /> Export Full Backup (.json)
-            </button>
-            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-medium cursor-pointer">
-              <Upload className="w-3.5 h-3.5" /> Restore JSON
-              <input type="file" accept=".json" onChange={(e) => void handleImportJson(e)} className="hidden" />
-            </label>
-            <PWAInstallButton />
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4 flex flex-col justify-between">
+          <div className="space-y-2">
+            <h2 className="text-base font-semibold">Atur Ulang Ruang Kerja</h2>
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Kosongkan seluruh catatan, tracker, jadwal kalender, dan transaksi keuangan apabila Anda ingin memulai lembaran baru dari nol pada akun Google ini.
+            </p>
           </div>
-
           <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[var(--text-muted)]">
               Ingin memulai ulang ruang kerja kosong?

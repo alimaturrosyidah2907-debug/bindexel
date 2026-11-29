@@ -274,6 +274,18 @@ export interface CustomRitual {
   createdAtMs: number;
 }
 
+export interface TilawahEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  surah: string;
+  ayahStart: number;
+  ayahEnd: number;
+  juz?: number;
+  pages: number;
+  note?: string;
+  createdAtMs: number;
+}
+
 export interface InboxMessage {
   id: string;
   title: string;
@@ -324,6 +336,7 @@ export interface WorkspaceState {
   dreams: DreamItem[];
   studyGoals: StudyGoal[];
   customRituals: CustomRitual[];
+  tilawahEntries: TilawahEntry[];
   calendarEvents: CalendarEvent[];
   alarms: AlarmItem[];
   financeTransactions: FinanceTransaction[];

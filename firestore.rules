@@ -226,6 +226,20 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidTilawahEntry(data, uid) {
+      return data.keys().hasAll(['uid', 'date', 'surah', 'ayahStart', 'ayahEnd', 'pages', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'date', 'surah', 'ayahStart', 'ayahEnd', 'juz', 'pages', 'note', 'createdAt'])
+      && data.uid == uid
+      && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+      && data.surah is string && data.surah.size() >= 1 && data.surah.size() <= 80
+      && data.ayahStart is number && data.ayahStart >= 1 && data.ayahStart <= 400
+      && data.ayahEnd is number && data.ayahEnd >= 1 && data.ayahEnd <= 400
+      && (!('juz' in data) || (data.juz is number && data.juz >= 1 && data.juz <= 30))
+      && data.pages is number && data.pages >= 0 && data.pages <= 700
+      && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+      && data.createdAt is timestamp;
+    }
+
     function isValidInboxMessage(data, uid) {
       return data.keys().hasAll(['uid', 'title', 'body', 'type', 'read', 'createdAt'])
       && data.keys().hasOnly(['uid', 'title', 'body', 'type', 'read', 'createdAt'])
@@ -442,6 +456,14 @@ service cloud.firestore {
         allow create: if isValidId(uid) && isValidId(ritualId) && isOwner(uid) && isValidCustomRitual(incoming(), uid) && incoming().createdAt == request.time;
         allow update: if isValidId(uid) && isValidId(ritualId) && isOwner(uid) && isValidCustomRitual(incoming(), uid) && incoming().createdAt == existing().createdAt;
         allow delete: if isValidId(uid) && isValidId(ritualId) && isOwner(uid);
+      }
+
+      match /tilawahEntries/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(entryId) && isOwner(uid) && isValidTilawahEntry(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(entryId) && isOwner(uid) && isValidTilawahEntry(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
       }
 
       match /inbox/{msgId} {

@@ -656,6 +656,7 @@ export function createEmptyWorkspaceData(nowMs: number = Date.now()): WorkspaceS
     dreams: [],
     studyGoals: [],
     customRituals: [],
+    tilawahEntries: [],
     calendarEvents: [],
     alarms: [],
     financeTransactions: [],

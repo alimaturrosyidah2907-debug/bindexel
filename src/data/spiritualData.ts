@@ -255,7 +255,7 @@ export const MBTI_PROFILES: Record<string, MbtiProfile> = {
     code: 'ESFP',
     title: 'The Entertainer',
     strengths: ['Ceria dan membawa energi positif', 'Spontan dan hangat', 'Pandai menikmati hidup'],
-    blindSpots: ['Menghindari hal administratif yang serius', 'Mudah terdistraksi'],
+    blindSpots: ['Menghindari rutinitas prosedural yang kaku', 'Mudah terdistraksi'],
     stressRelief: ['Tabungan visual bertingkat', 'Afirmasi ceria & musik lembut'],
   },
 };
@@ -338,7 +338,7 @@ export const TEMPERAMENT_PROFILES: TemperamentProfile[] = [
     title: 'Sanguinis (Ekspresif & Hangat)',
     element: 'Udara',
     traits: ['Antusias, ramah, dan optimis', 'Cepat membangun keakraban', 'Kaya ide spontan'],
-    blindSpot: 'Mudah terdistraksi dan menunda tugas administratif yang detail.',
+    blindSpot: 'Mudah terdistraksi dan menunda tugas rutin yang detail.',
     balanceTip: 'Gunakan blok waktu 25 menit dan checklist maksimal 3 prioritas harian.',
   },
   {
