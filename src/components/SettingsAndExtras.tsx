@@ -3,11 +3,14 @@ import {
   Bell,
   Download,
   Image as ImageIcon,
+  LogIn,
+  LogOut,
   Moon,
   RotateCcw,
   ShieldCheck,
   Sun,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import {THEME_PRESETS} from '../data/palettes';
 import type {ThemePresetId, WorkspaceState} from '../types/pixelbind';
@@ -16,6 +19,10 @@ import {BrandLogo} from './BrandLogo';
 
 interface SettingsAndExtrasProps {
   workspace: WorkspaceState;
+  authEmail?: string | null;
+  isCloudSignedIn?: boolean;
+  onGoogleSignIn?: () => void;
+  onGoogleSignOut?: () => void;
   onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
   onMarkInboxRead: (id: string) => void;
   onDeleteInboxMsg: (id: string) => void;
@@ -26,6 +33,10 @@ interface SettingsAndExtrasProps {
 
 export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
   workspace,
+  authEmail,
+  isCloudSignedIn = false,
+  onGoogleSignIn,
+  onGoogleSignOut,
   onUpdateProfile,
   onMarkInboxRead,
   onDeleteInboxMsg,
@@ -112,12 +123,59 @@ export const SettingsAndExtras: React.FC<SettingsAndExtrasProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Akun Google & Logout */}
+      <section className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
+            <UserCheck className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold">Akun Google &amp; Sesi Cloud</h1>
+            {isCloudSignedIn ? (
+              <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                Masuk sebagai <strong className="text-[var(--text-main)]">{authEmail || profile.email}</strong> ({profile.nickname}) · Sinkronisasi Cloud aktif
+              </p>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Saat ini menggunakan Mode Tamu Lokal. Masuk dengan akun Google untuk sinkronisasi lintas perangkat.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isCloudSignedIn ? (
+            onGoogleSignOut && (
+              <button
+                type="button"
+                onClick={onGoogleSignOut}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Keluar (Logout)</span>
+              </button>
+            )
+          ) : (
+            onGoogleSignIn && (
+              <button
+                type="button"
+                onClick={onGoogleSignIn}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Masuk Google</span>
+              </button>
+            )
+          )}
+        </div>
+      </section>
+
       {/* In-App Inbox & Notifications */}
       <section className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-[var(--primary)]" />
-            <h1 className="text-base font-semibold">Kotak Masuk &amp; Struk Digital</h1>
+            <h2 className="text-base font-semibold">Kotak Masuk &amp; Struk Digital</h2>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs font-mono-num text-[var(--text-muted)]">

@@ -6,11 +6,25 @@
   --primary-hover: #1d4ed8;
   --primary-soft: #eff6ff;
   --accent: #38bdf8;
-  --bg-surface: #f5f8fd;
+  --bg-surface: #ecf2fa;
   --bg-card: #ffffff;
+  --bg-card-glass: rgba(255, 255, 255, 0.86);
+  --bg-inset: #f4f7fc;
   --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-highlight: rgba(255, 255, 255, 0.9);
   --text-main: #0f172a;
-  --text-muted: #64748b;
+  --text-muted: #5b6b82;
+  --shadow-card:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 26px -10px color-mix(in srgb, var(--primary) 15%, rgba(15, 23, 42, 0.08));
+  --shadow-card-hover:
+    0 4px 10px rgba(15, 23, 42, 0.05),
+    0 18px 36px -12px color-mix(in srgb, var(--primary) 24%, rgba(15, 23, 42, 0.12));
+  --shadow-floating:
+    0 10px 32px -8px color-mix(in srgb, var(--primary) 18%, rgba(15, 23, 42, 0.14)),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-inset: inset 0 2px 5px rgba(15, 23, 42, 0.045);
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-serif: 'Playfair Display', Georgia, serif;
   --font-hand-caveat: 'Caveat', cursive;
@@ -19,12 +33,26 @@
 }
 
 .dark {
-  --bg-surface: #090e1a;
-  --bg-card: #11192b;
-  --border-subtle: rgba(248, 250, 252, 0.1);
+  --bg-surface: #060b16;
+  --bg-card: #10192d;
+  --bg-card-glass: rgba(16, 25, 45, 0.84);
+  --bg-inset: rgba(7, 12, 24, 0.72);
+  --border-subtle: rgba(248, 250, 252, 0.09);
+  --border-highlight: rgba(255, 255, 255, 0.08);
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
-  --primary-soft: color-mix(in srgb, var(--primary) 20%, #11192b);
+  --primary-soft: color-mix(in srgb, var(--primary) 20%, #10192d);
+  --shadow-card:
+    0 2px 4px rgba(0, 0, 0, 0.28),
+    0 14px 32px -12px color-mix(in srgb, var(--primary) 22%, rgba(0, 0, 0, 0.55));
+  --shadow-card-hover:
+    0 6px 14px rgba(0, 0, 0, 0.35),
+    0 20px 42px -12px color-mix(in srgb, var(--primary) 30%, rgba(0, 0, 0, 0.65));
+  --shadow-floating:
+    0 12px 36px -8px color-mix(in srgb, var(--primary) 25%, rgba(0, 0, 0, 0.65)),
+    0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-inset: inset 0 2px 8px rgba(0, 0, 0, 0.38);
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 html,
@@ -32,11 +60,100 @@ body {
   font-family: var(--font-sans);
   background-color: var(--bg-surface);
   background-image:
-    radial-gradient(circle at 12% -5%, color-mix(in srgb, var(--primary) 9%, transparent) 0%, transparent 42%),
-    radial-gradient(circle at 92% 8%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 36%);
+    radial-gradient(ellipse 70% 50% at 8% -4%, color-mix(in srgb, var(--primary) 14%, transparent), transparent 68%),
+    radial-gradient(ellipse 55% 45% at 94% 6%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 64%),
+    radial-gradient(ellipse 60% 45% at 50% 105%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 70%),
+    radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 22px 22px;
   background-attachment: fixed;
   color: var(--text-main);
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.dark html,
+.dark body {
+  background-image:
+    radial-gradient(ellipse 70% 50% at 8% -4%, color-mix(in srgb, var(--primary) 22%, transparent), transparent 68%),
+    radial-gradient(ellipse 55% 45% at 94% 6%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 64%),
+    radial-gradient(ellipse 60% 45% at 50% 105%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 70%),
+    radial-gradient(rgba(248, 250, 252, 0.045) 1px, transparent 1px);
+}
+
+/* Dimensional Elevated Surfaces */
+.glass-card,
+.bindexel-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card), var(--highlight-top);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease;
+}
+
+.bindexel-card-interactive:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover), var(--highlight-top);
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border-subtle));
+}
+
+/* Automatically lift standard module cards inside <main> so no screen looks flat */
+main :where(.rounded-2xl[class*="bg-[var(--bg-card)]"]) {
+  box-shadow: var(--shadow-card), var(--highlight-top);
+  transition:
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease;
+}
+
+.bindexel-dock {
+  background: var(--bg-card-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-floating), var(--highlight-top);
+}
+
+.bindexel-inset {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-inset);
+}
+
+.bindexel-btn-primary {
+  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px -4px color-mix(in srgb, var(--primary) 48%, transparent);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms ease,
+    filter 160ms ease;
+}
+
+.bindexel-btn-primary:hover {
+  filter: brightness(1.05);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 22px -5px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.bindexel-btn-primary:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.bindexel-pixel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.dark .bindexel-pixel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 .font-editorial {

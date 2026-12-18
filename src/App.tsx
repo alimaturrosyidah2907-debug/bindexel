@@ -14,6 +14,7 @@ import {
   BellRing,
   BookOpen,
   CalendarDays,
+  Check,
   Clock,
   Coins,
   Compass,
@@ -25,6 +26,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
@@ -158,11 +160,18 @@ function BindexelWorkspace() {
   const [dismissedMemory, setDismissedMemory] = useState(false);
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
   const [topNotifications, setTopNotifications] = useState<TopNotificationItem[]>([]);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [themePopoverOpen, setThemePopoverOpen] = useState(false);
+  const [customHexDraft, setCustomHexDraft] = useState<string>(
+    () => workspace.profile.customHex || '#2563EB'
+  );
 
   const syncTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const lastEscTimeRef = useRef<number>(0);
+  const themePopoverRef = useRef<HTMLDivElement | null>(null);
   const alarmsRef = useRef<AlarmItem[]>(workspace.alarms);
   const eventsRef = useRef<CalendarEvent[]>(workspace.calendarEvents);
   const profileRef = useRef<UserProfile>(workspace.profile);
@@ -271,7 +280,27 @@ function BindexelWorkspace() {
     } else {
       root.classList.remove('dark');
     }
+    setCustomHexDraft(primary.toUpperCase());
   }, [workspace.profile.themePreset, workspace.profile.customHex, workspace.profile.darkMode]);
+
+  // Close header theme popover on click outside or Escape
+  useEffect(() => {
+    if (!themePopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (themePopoverRef.current && !themePopoverRef.current.contains(e.target as Node)) {
+        setThemePopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemePopoverOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [themePopoverOpen]);
 
   // Boss Key: Double Esc or toggle button
   useEffect(() => {
@@ -771,22 +800,40 @@ function BindexelWorkspace() {
   };
 
   const handleGoogleSignOut = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     try {
       if (syncTimerRef.current) {
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
       if (authUser && authUser.uid !== 'demo-user') {
-        await syncWorkspaceToCloud(authUser.uid, workspace).catch(() => {});
+        await Promise.race([
+          syncWorkspaceToCloud(authUser.uid, workspace).catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]);
       }
+      audioEngine.stopAlarmRing();
+      setRingingAlarm(null);
+      setTopNotifications([]);
+      triggeredCalendarStampsRef.current.clear();
+      lastJournalReminderStampRef.current = '';
       await signOutUser();
       clearLocalWorkspace();
-      setWorkspace(createEmptyWorkspaceData());
+      setWorkspace((prev) => ({
+        ...createEmptyWorkspaceData(),
+        systemConfig: prev.systemConfig,
+      }));
       setSelectedDate(toDateKey());
-      showToast('Berhasil keluar dari akun Google.');
+      setDismissedAuthBanner(false);
+      setMobileMenuOpen(false);
+      setLogoutConfirmOpen(false);
+      showToast('Berhasil keluar (Logout) dari akun Google.');
     } catch (err) {
       console.warn('Sign out error:', err);
-      showToast('Gagal keluar dari sesi Google.');
+      showToast('Gagal keluar dari sesi Google. Silakan coba lagi.');
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -823,41 +870,66 @@ function BindexelWorkspace() {
   if (workspace.profile.blocked) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg-surface)]">
-        <div className="max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center space-y-3">
+        <div className="max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center space-y-4">
           <h1 className="text-lg font-bold text-rose-600">Akun Dinonaktifkan Sementara</h1>
           <p className="text-sm text-[var(--text-muted)]">
             Akses akun ini sedang ditangguhkan sementara. Hubungi dukungan resmi RosseStudio Developer untuk bantuan aktivasi ulang.
           </p>
+          {authUser && (
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignOut()}
+              disabled={loggingOut}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>{loggingOut ? 'Sedang keluar...' : 'Keluar Akun (Logout)'}</span>
+            </button>
+          )}
         </div>
       </div>
     );
   }
 
+  const activePrimaryHex = useMemo(() => {
+    const preset = THEME_PRESETS.find((p) => p.id === workspace.profile.themePreset);
+    return (preset ? preset.primary : workspace.profile.customHex || '#2563EB').toUpperCase();
+  }, [workspace.profile.themePreset, workspace.profile.customHex]);
+
+  const ActiveTabIcon = activeNavMeta.icon;
+
   return (
-    <div className="min-h-screen flex bg-[var(--bg-surface)] text-[var(--text-main)]">
-      {/* Desktop / Laptop / iPad Landscape Collapsible Left Sidebar */}
+    <div className="min-h-screen flex text-[var(--text-main)]">
+      {/* Desktop / Laptop / iPad Landscape Floating Glass Binder Sidebar */}
       <aside
         aria-label="Sidebar Navigasi Bindexel"
-        className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r border-[var(--border-subtle)] bg-[var(--bg-card)] transition-all duration-200 ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-60'
+        className={`hidden lg:flex flex-col shrink-0 sticky top-3 m-3 mr-0 h-[calc(100vh-1.5rem)] rounded-3xl bindexel-dock overflow-hidden transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[78px]' : 'w-64'
         }`}
       >
-        <div className="h-14 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div className="h-16 px-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-gradient-to-b from-white/50 to-transparent dark:from-white/[0.03]">
           <button
             type="button"
             onClick={() => selectTab('dashboard')}
-            className="flex items-center gap-2.5 min-w-0 focus:outline-none"
+            className="flex items-center gap-2.5 min-w-0 focus:outline-none cursor-pointer"
             aria-label="Kembali ke Dashboard Analitik"
           >
-            <BrandLogo
-              size={30}
-              variant={workspace.profile.customAppIcon}
-              primaryColor="var(--primary)"
-            />
+            <div className="p-0.5 rounded-xl shadow-sm bg-white/80 dark:bg-slate-800/80 border border-[var(--border-subtle)] shrink-0">
+              <BrandLogo
+                size={30}
+                variant={workspace.profile.customAppIcon}
+                primaryColor="var(--primary)"
+              />
+            </div>
             {!sidebarCollapsed && (
-              <span className="font-editorial text-lg font-bold tracking-tight whitespace-nowrap truncate">
-                Bindexel
-              </span>
+              <div className="text-left min-w-0">
+                <span className="font-editorial text-lg font-bold tracking-tight whitespace-nowrap block leading-tight">
+                  Bindexel
+                </span>
+                <span className="text-[10px] font-medium text-[var(--text-muted)] block truncate">
+                  Personal Binder
+                </span>
+              </div>
             )}
           </button>
 
@@ -866,13 +938,13 @@ function BindexelWorkspace() {
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
             title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
-            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-inset)] shrink-0 transition-colors cursor-pointer"
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav aria-label="Navigasi Utama" className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+        <nav aria-label="Navigasi Utama" className="flex-1 p-3 space-y-1.5 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -882,20 +954,32 @@ function BindexelWorkspace() {
                 type="button"
                 onClick={() => selectTab(item.id)}
                 title={sidebarCollapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                   sidebarCollapsed ? 'justify-center px-2' : 'justify-between'
                 } ${
                   active
-                    ? 'bg-[var(--primary-soft)] text-[var(--primary)] font-semibold'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                    ? 'bindexel-btn-primary text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-inset)]'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <span
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[var(--bg-surface)] text-[var(--primary)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
                   {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
                 {!sidebarCollapsed && item.id === 'calendar' && enabledAlarmsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-[var(--primary)] text-white text-[10px] font-mono-num">
+                  <span
+                    className={`px-1.5 py-0.5 rounded-lg text-[10px] font-mono-num ${
+                      active ? 'bg-white/25 text-white' : 'bg-[var(--primary)] text-white'
+                    }`}
+                  >
                     {enabledAlarmsCount}
                   </span>
                 )}
@@ -904,17 +988,60 @@ function BindexelWorkspace() {
           })}
         </nav>
 
-        {/* Bottom Workspace Tagline */}
-        {!sidebarCollapsed && (
-          <div className="p-3 border-t border-[var(--border-subtle)]">
-            <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-              <p className="text-[11px] font-semibold text-[var(--primary)]">Bindexel Cloud Sync</p>
-              <p className="text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
-                {authUser ? authUser.email : 'Mode Tamu Lokal'}
-              </p>
+        {/* Bottom Workspace Session Dock */}
+        <div className="p-3 border-t border-[var(--border-subtle)]">
+          {sidebarCollapsed ? (
+            authUser ? (
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(true)}
+                aria-label="Keluar (Logout) dari akun Google"
+                title={`Keluar (${authUser.email})`}
+                className="w-full flex items-center justify-center p-2.5 rounded-2xl border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignIn()}
+                aria-label="Masuk Google"
+                title="Masuk dengan akun Google"
+                className="w-full flex items-center justify-center p-2.5 rounded-2xl bindexel-btn-primary cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+              </button>
+            )
+          ) : (
+            <div className="p-3 rounded-2xl bindexel-inset space-y-2.5">
+              <div>
+                <p className="text-[11px] font-bold text-[var(--primary)]">Bindexel Cloud Sync</p>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {authUser ? authUser.email : 'Mode Tamu Lokal'}
+                </p>
+              </div>
+              {authUser ? (
+                <button
+                  type="button"
+                  onClick={() => setLogoutConfirmOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-[11px] font-semibold hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar (Logout)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleSignIn()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bindexel-btn-primary text-[11px] font-semibold cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Masuk Google</span>
+                </button>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </aside>
 
       {/* Right Workspace Column */}
@@ -931,42 +1058,47 @@ function BindexelWorkspace() {
           </div>
         )}
 
-        {/* Top Bar (<= 56px height) */}
-        <header className="sticky top-0 z-30 h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-card)]/92 backdrop-blur-md">
-          <div className="max-w-[1400px] mx-auto h-full px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
+        {/* Floating Frosted Top Bar (<= 56px height) */}
+        <header className="sticky top-2 sm:top-3 z-30 h-14 mx-2 sm:mx-6 lg:mx-8 mt-2 sm:mt-3 rounded-2xl bindexel-dock">
+          <div className="max-w-[1400px] mx-auto h-full px-2 sm:px-5 flex items-center justify-between gap-1 sm:gap-3">
             {/* Mobile/Tablet Brand vs Desktop Section Heading */}
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => selectTab('dashboard')}
-                className="lg:hidden flex items-center gap-2 shrink-0 focus:outline-none"
+                className="lg:hidden flex items-center gap-1.5 sm:gap-2 shrink-0 focus:outline-none cursor-pointer"
                 aria-label="Kembali ke Dashboard Analitik"
               >
                 <BrandLogo
-                  size={30}
+                  size={25}
                   variant={workspace.profile.customAppIcon}
                   primaryColor="var(--primary)"
                 />
-                <span className="font-editorial text-lg font-bold tracking-tight whitespace-nowrap">
+                <span className="font-editorial text-[15px] sm:text-lg font-bold tracking-tight whitespace-nowrap">
                   Bindexel
                 </span>
               </button>
 
               <div className="hidden lg:flex items-center gap-3 min-w-0">
-                <span className="text-sm font-semibold truncate">{activeNavMeta.label}</span>
-                <span className="text-xs text-[var(--text-muted)] font-mono-num">
-                  {liveTodayKey}
-                </span>
+                <div className="w-8 h-8 rounded-xl bg-[var(--primary-soft)] text-[var(--primary)] border border-[var(--primary)]/20 flex items-center justify-center shrink-0 shadow-xs">
+                  <ActiveTabIcon className="w-4 h-4" />
+                </div>
+                <div className="flex items-baseline gap-2.5 min-w-0">
+                  <span className="text-sm font-bold tracking-tight truncate">{activeNavMeta.label}</span>
+                  <span className="text-xs text-[var(--text-muted)] font-mono-num">
+                    · {liveTodayKey}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Right Controls: Streak, Coins, Light/Dark, Boss Key & Auth */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Right Controls: Streak, Coins, Theme Color Picker + Light/Dark Toggle, Boss Key & Auth */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => selectTab('leagues_shop')}
                 title={`${flame.tierName} · ${flame.label} · ${trialStatus.remainingLabel}`}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono-num font-semibold whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl bindexel-inset text-xs font-mono-num font-semibold whitespace-nowrap shrink-0 hover:border-[var(--primary)]/40 transition-colors cursor-pointer"
               >
                 <Flame
                   className={`w-3.5 h-3.5 ${
@@ -980,61 +1112,254 @@ function BindexelWorkspace() {
                 type="button"
                 onClick={() => selectTab('leagues_shop')}
                 title="Spark Coins"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono-num font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bindexel-inset text-xs font-mono-num font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0 hover:border-amber-400/50 transition-colors cursor-pointer"
               >
                 <Coins className="w-3.5 h-3.5" />
                 <span>{workspace.profile.sparkCoins}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => handleUpdateProfile({darkMode: !workspace.profile.darkMode})}
-                aria-label="Ganti tema terang atau gelap"
-                title={workspace.profile.darkMode ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'}
-                className="p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] shrink-0"
+              {/* Grouped Appearance Controls: Theme Color Picker + Light/Dark Toggle */}
+              <div
+                ref={themePopoverRef}
+                className="relative inline-flex items-center p-0.5 rounded-xl bindexel-inset shrink-0"
               >
-                {workspace.profile.darkMode ? (
-                  <Sun className="w-4 h-4 text-amber-400" />
-                ) : (
-                  <Moon className="w-4 h-4" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setThemePopoverOpen((open) => !open)}
+                  aria-expanded={themePopoverOpen}
+                  aria-label="Atur warna tema aplikasi"
+                  title="Atur Warna Tema Aplikasi"
+                  className={`inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-[10px] text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    themePopoverOpen
+                      ? 'bg-[var(--bg-card)] text-[var(--primary)] shadow-sm'
+                      : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]/70'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-white/80 dark:border-slate-900 shadow-xs shrink-0"
+                    style={{
+                      background: 'linear-gradient(135deg, var(--primary), var(--accent))',
+                    }}
+                  />
+                  <span className="hidden sm:inline">Tema</span>
+                </button>
+
+                <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  onClick={() => handleUpdateProfile({darkMode: !workspace.profile.darkMode})}
+                  aria-label="Ganti tema terang atau gelap"
+                  title={workspace.profile.darkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-card)]/70 transition-colors shrink-0 cursor-pointer"
+                >
+                  {workspace.profile.darkMode ? (
+                    <Sun className="w-4 h-4 text-amber-400" />
+                  ) : (
+                    <Moon className="w-4 h-4" />
+                  )}
+                </button>
+
+                {/* Header Color Theme Picker Popover */}
+                <AnimatePresence>
+                  {themePopoverOpen && (
+                    <motion.div
+                      initial={{opacity: 0, y: 8, scale: 0.97}}
+                      animate={{opacity: 1, y: 0, scale: 1}}
+                      exit={{opacity: 0, y: 6, scale: 0.97}}
+                      transition={{duration: 0.14}}
+                      role="dialog"
+                      aria-label="Pilih Warna Tema Bindexel"
+                      className="fixed sm:absolute right-2 sm:right-0 top-[68px] sm:top-11 w-[calc(100vw-1rem)] max-w-[368px] sm:w-[392px] rounded-2xl bindexel-dock p-4 space-y-3.5 z-50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-4 h-4 rounded-full shrink-0 border border-white/80 shadow-xs"
+                            style={{
+                              background: 'linear-gradient(135deg, var(--primary), var(--accent))',
+                            }}
+                          />
+                          <h2 className="text-xs font-bold truncate">Atur Warna Tema</h2>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono-num text-[11px] font-semibold text-[var(--primary)]">
+                            {activePrimaryHex}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setThemePopoverOpen(false)}
+                            aria-label="Tutup pemilih tema"
+                            className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-inset)] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 9 Preset Swatches */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {THEME_PRESETS.map((preset) => {
+                          const active = workspace.profile.themePreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() =>
+                                handleUpdateProfile({
+                                  themePreset: preset.id,
+                                  customHex: preset.primary,
+                                })
+                              }
+                              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                active
+                                  ? 'border-[var(--primary)] bg-[var(--primary-soft)] shadow-xs'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)]/70 hover:border-[var(--primary)]/40'
+                              }`}
+                            >
+                              <span
+                                className="w-3.5 h-3.5 rounded-md shrink-0 flex items-center justify-center shadow-xs"
+                                style={{
+                                  background: `linear-gradient(135deg, ${preset.primary}, ${preset.accent})`,
+                                }}
+                              >
+                                {active && <Check className="w-2.5 h-2.5 text-white" />}
+                              </span>
+                              <span className="text-[11px] font-medium whitespace-nowrap truncate">
+                                {preset.label.replace('Bindexel ', '')}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Custom Color Picker + Hex Input */}
+                      <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                        <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+                          Warna Bebas Sesuai Keinginan
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <label className="relative flex items-center justify-center w-9 h-9 rounded-xl border border-[var(--border-subtle)] overflow-hidden cursor-pointer shrink-0 shadow-xs">
+                            <input
+                              type="color"
+                              aria-label="Pilih warna kustom"
+                              value={activePrimaryHex}
+                              onChange={(e) => {
+                                const hex = e.target.value.toUpperCase();
+                                setCustomHexDraft(hex);
+                                handleUpdateProfile({
+                                  themePreset: 'custom',
+                                  customHex: hex,
+                                });
+                              }}
+                              className="absolute inset-0 w-12 h-12 -translate-x-1.5 -translate-y-1.5 cursor-pointer border-0 p-0"
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            aria-label="Kode warna hex kustom"
+                            value={customHexDraft}
+                            maxLength={7}
+                            placeholder="#2563EB"
+                            onChange={(e) => {
+                              const raw = e.target.value.toUpperCase();
+                              setCustomHexDraft(raw);
+                              if (/^#[0-9A-F]{6}$/.test(raw)) {
+                                handleUpdateProfile({
+                                  themePreset: 'custom',
+                                  customHex: raw,
+                                });
+                              }
+                            }}
+                            className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bindexel-inset font-mono-num text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateProfile({
+                                themePreset: 'ocean_blue',
+                                customHex: '#2563EB',
+                              })
+                            }
+                            className="h-9 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[11px] font-semibold hover:border-[var(--primary)] whitespace-nowrap cursor-pointer"
+                          >
+                            Default
+                          </button>
+                        </div>
+
+                        {/* Quick Spectrum Dots */}
+                        <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                          {['#0EA5E9', '#2563EB', '#6366F1', '#EC4899', '#10B981', '#F59E0B'].map(
+                            (hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                aria-label={`Terapkan warna ${hex}`}
+                                onClick={() =>
+                                  handleUpdateProfile({
+                                    themePreset: 'custom',
+                                    customHex: hex,
+                                  })
+                                }
+                                style={{backgroundColor: hex}}
+                                className={`h-5 flex-1 rounded-lg transition-transform hover:scale-105 cursor-pointer bindexel-pixel ${
+                                  activePrimaryHex === hex ? 'ring-2 ring-[var(--text-main)] ring-offset-1' : ''
+                                }`}
+                              />
+                            )
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
               <button
                 type="button"
                 onClick={() => setBossBlurred((b) => !b)}
                 aria-label="Boss Key Quick Blur (Esc 2x)"
                 title="Boss Key Quick Blur (Tekan Esc 2x)"
-                className={`p-2 rounded-lg border transition-colors shrink-0 ${
+                className={`w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl border transition-colors shrink-0 cursor-pointer ${
                   bossBlurred
                     ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
-                    : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-card)]/80 text-[var(--text-muted)] hover:text-[var(--text-main)]'
                 }`}
               >
                 {bossBlurred ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
 
               {authUser ? (
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleSignOut()}
-                  title={`Masuk sebagai ${authUser.email} — Klik untuk keluar`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium whitespace-nowrap shrink-0 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="hidden sm:inline max-w-[110px] truncate">
-                    {workspace.profile.nickname}
-                  </span>
-                  <LogOut className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                </button>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => selectTab('settings')}
+                    title={`Masuk sebagai ${authUser.email}`}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-medium whitespace-nowrap shrink-0 hover:border-[var(--primary)] cursor-pointer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="max-w-[100px] truncate">{workspace.profile.nickname}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogoutConfirmOpen(true)}
+                    aria-label="Keluar (Logout) dari akun Google"
+                    title={`Keluar dari ${authUser.email}`}
+                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold whitespace-nowrap shrink-0 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Keluar</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => void handleGoogleSignIn()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-medium whitespace-nowrap shrink-0 transition-colors"
+                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bindexel-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  <span>Masuk Google</span>
+                  <span className="hidden sm:inline">Masuk Google</span>
+                  <span className="sm:hidden">Masuk</span>
                 </button>
               )}
             </div>
@@ -1042,8 +1367,8 @@ function BindexelWorkspace() {
         </header>
 
         {/* Tablet / iPad Portrait Secondary Horizontal Nav (md to lg) */}
-        <div className="hidden md:flex lg:hidden border-b border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 gap-1 items-center justify-between overflow-x-auto">
-          <div className="flex items-center gap-0.5">
+        <div className="hidden md:flex lg:hidden mx-6 mt-2 rounded-2xl bindexel-dock px-3 py-1.5 gap-1 items-center justify-between overflow-x-auto">
+          <div className="flex items-center gap-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -1058,10 +1383,10 @@ function BindexelWorkspace() {
                   key={item.id}
                   type="button"
                   onClick={() => selectTab(item.id)}
-                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11.5px] font-medium whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
-                      ? 'bg-[var(--primary-soft)] text-[var(--primary)] font-semibold'
-                      : 'text-[var(--text-muted)]'
+                      ? 'bindexel-btn-primary text-white'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-inset)]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -1073,13 +1398,15 @@ function BindexelWorkspace() {
         </div>
 
         {/* Main Content Container */}
-        <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6">
           {/* Google Account Cloud Onboarding Strip when Guest */}
           {!authUser && !dismissedAuthBanner && (
-            <div className="rounded-2xl border border-[var(--primary)]/30 bg-[var(--primary-soft)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-2.5 text-xs">
-                <UserCheck className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5 sm:mt-0" />
-                <span>
+            <div className="rounded-2xl bindexel-card bg-gradient-to-r from-[var(--primary-soft)] via-[var(--bg-card)] to-[var(--bg-card)] border border-[var(--primary)]/25 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3 text-xs">
+                <div className="w-8 h-8 rounded-xl bg-[var(--primary)]/12 text-[var(--primary)] flex items-center justify-center shrink-0">
+                  <UserCheck className="w-4 h-4" />
+                </div>
+                <span className="leading-relaxed">
                   <strong>Mode Tamu (Ruang Kosong):</strong> Masuk dengan akun Google untuk mengisi, menyimpan &amp; menyinkronkan jurnal, kalender, alarm, dan tracker milikmu secara otomatis di Cloud.
                 </span>
               </div>
@@ -1087,7 +1414,7 @@ function BindexelWorkspace() {
                 <button
                   type="button"
                   onClick={() => void handleGoogleSignIn()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bindexel-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" /> Masuk Google
                 </button>
@@ -1095,7 +1422,7 @@ function BindexelWorkspace() {
                   type="button"
                   onClick={() => setDismissedAuthBanner(true)}
                   aria-label="Tutup banner masuk Google"
-                  className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-inset)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1105,7 +1432,7 @@ function BindexelWorkspace() {
 
           {/* On This Day Memory Card */}
           {memoryPage && activeTab === 'dashboard' && (
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--primary-soft)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-2xl bindexel-card bg-gradient-to-r from-[var(--primary-soft)] to-[var(--bg-card)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-[var(--primary)]">
                   On This Day · Kenangan Tanggal {memoryPage.date}
@@ -1118,7 +1445,7 @@ function BindexelWorkspace() {
                 <button
                   type="button"
                   onClick={() => selectTab('scrapbook')}
-                  className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-medium whitespace-nowrap"
+                  className="px-3.5 py-1.5 rounded-xl bindexel-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
                   Baca di Scrapbook
                 </button>
@@ -1126,7 +1453,7 @@ function BindexelWorkspace() {
                   type="button"
                   onClick={() => setDismissedMemory(true)}
                   aria-label="Tutup kartu kenangan"
-                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1262,6 +1589,10 @@ function BindexelWorkspace() {
               {activeTab === 'settings' && (
                 <SettingsAndExtras
                   workspace={workspace}
+                  authEmail={authUser?.email || null}
+                  isCloudSignedIn={Boolean(authUser)}
+                  onGoogleSignIn={() => void handleGoogleSignIn()}
+                  onGoogleSignOut={() => setLogoutConfirmOpen(true)}
                   onUpdateProfile={handleUpdateProfile}
                   onMarkInboxRead={handleMarkInboxRead}
                   onDeleteInboxMsg={handleDeleteInboxMsg}
@@ -1275,10 +1606,10 @@ function BindexelWorkspace() {
         </main>
       </div>
 
-      {/* Mobile 5-Item Ergonomic Bottom Tab Bar (56px height, >=44px touch targets) */}
+      {/* Mobile 5-Item Ergonomic Frosted Bottom Tab Bar (56px height, >=44px touch targets) */}
       <nav
         aria-label="Navigasi Seluler"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-[var(--border-subtle)] bg-[var(--bg-card)]/95 backdrop-blur-md grid grid-cols-5"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 bindexel-dock rounded-t-2xl border-b-0 grid grid-cols-5"
       >
         {NAV_ITEMS.filter((item) => MOBILE_PRIMARY_IDS.includes(item.id)).map((item) => {
           const Icon = item.icon;
@@ -1292,6 +1623,9 @@ function BindexelWorkspace() {
                 active ? 'text-[var(--primary)] font-semibold' : 'text-[var(--text-muted)]'
               }`}
             >
+              {active && (
+                <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[var(--primary)]" />
+              )}
               <Icon className="w-4 h-4" />
               <span>{item.mobileLabel}</span>
               {item.id === 'calendar' && enabledAlarmsCount > 0 && (
@@ -1306,12 +1640,15 @@ function BindexelWorkspace() {
           onClick={() => setMobileMenuOpen((prev) => !prev)}
           aria-expanded={mobileMenuOpen}
           aria-label="Buka menu modul lainnya"
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${
+          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 relative ${
             mobileMenuOpen || isMobileDrawerTab
               ? 'text-[var(--primary)] font-semibold'
               : 'text-[var(--text-muted)]'
           }`}
         >
+          {(mobileMenuOpen || isMobileDrawerTab) && (
+            <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[var(--primary)]" />
+          )}
           <Menu className="w-4 h-4" />
           <span>Menu</span>
         </button>
@@ -1333,7 +1670,7 @@ function BindexelWorkspace() {
               animate={{y: 0}}
               exit={{y: 260}}
               transition={{type: 'spring', damping: 28, stiffness: 320}}
-              className="relative z-10 rounded-t-3xl bg-[var(--bg-card)] border-t border-[var(--border-subtle)] p-5 pb-8 space-y-4 shadow-2xl"
+              className="relative z-10 rounded-t-3xl bindexel-dock border-b-0 p-5 pb-8 space-y-4 shadow-2xl"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -1346,7 +1683,7 @@ function BindexelWorkspace() {
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Tutup menu modul"
-                  className="p-2 rounded-xl border border-[var(--border-subtle)]"
+                  className="p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1361,24 +1698,59 @@ function BindexelWorkspace() {
                       key={item.id}
                       type="button"
                       onClick={() => selectTab(item.id)}
-                      className={`min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${
+                      className={`min-h-[48px] flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border text-xs font-semibold text-left transition-all ${
                         active
-                          ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                          ? 'bindexel-btn-primary border-transparent text-white'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-card)]'
                       }`}
                     >
-                      <Icon className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[var(--primary)]'}`} />
                       <span>{item.label}</span>
                     </button>
                   );
                 })}
               </div>
 
+              {/* Quick Theme Preset Strip inside Mobile Drawer */}
+              <div className="p-3 rounded-2xl bindexel-inset space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[var(--text-muted)] inline-flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-[var(--primary)]" /> Warna Tema Cepat
+                  </span>
+                  <span className="font-mono-num font-semibold text-[var(--primary)]">
+                    {activePrimaryHex}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {THEME_PRESETS.slice(0, 7).map((preset) => {
+                    const active = workspace.profile.themePreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-label={`Pilih tema ${preset.label}`}
+                        onClick={() =>
+                          handleUpdateProfile({themePreset: preset.id, customHex: preset.primary})
+                        }
+                        style={{
+                          background: `linear-gradient(135deg, ${preset.primary}, ${preset.accent})`,
+                        }}
+                        className={`w-7 h-7 rounded-xl shrink-0 flex items-center justify-center bindexel-pixel ${
+                          active ? 'ring-2 ring-[var(--text-main)] ring-offset-1' : ''
+                        }`}
+                      >
+                        {active && <Check className="w-3.5 h-3.5 text-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => handleUpdateProfile({darkMode: !workspace.profile.darkMode})}
-                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-medium"
                 >
                   {workspace.profile.darkMode ? (
                     <Sun className="w-4 h-4 text-amber-400" />
@@ -1387,6 +1759,32 @@ function BindexelWorkspace() {
                   )}
                   <span>{workspace.profile.darkMode ? 'Mode Terang' : 'Mode Gelap'}</span>
                 </button>
+
+                {authUser ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setLogoutConfirmOpen(true);
+                    }}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-semibold"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Keluar Akun</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handleGoogleSignIn();
+                    }}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>Masuk Google</span>
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>
@@ -1550,12 +1948,59 @@ function BindexelWorkspace() {
         </div>
       )}
 
+      {/* Logout Confirmation Dialog */}
+      {logoutConfirmOpen && authUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <LogOut className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="logout-dialog-title" className="text-base font-bold">
+                  Keluar dari Akun Google?
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
+                  Sesi <strong className="text-[var(--text-main)]">{authUser.email}</strong> akan ditutup. Seluruh data Anda tetap aman tersimpan di Google Cloud dan tampilan lokal kembali ke mode tamu.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(false)}
+                disabled={loggingOut}
+                className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-[var(--bg-surface)]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignOut()}
+                disabled={loggingOut}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{loggingOut ? 'Sedang keluar...' : 'Ya, Keluar (Logout)'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 7-Day Free Trial Expired Paywall */}
       {trialStatus.isExpired && authUser && (
         <PaywallModal
           profile={workspace.profile}
           systemConfig={workspace.systemConfig}
           isCloudSignedIn={Boolean(authUser)}
+          onSignOut={() => void handleGoogleSignOut()}
           onNotify={showToast}
         />
       )}

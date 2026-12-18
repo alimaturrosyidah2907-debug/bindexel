@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Check, Lock} from 'lucide-react';
+import {Check, Lock, LogOut} from 'lucide-react';
 import type {SystemConfig, UserProfile} from '../types/pixelbind';
 import {submitPaymentClaim} from '../services/workspaceService';
 
@@ -7,6 +7,7 @@ interface PaywallModalProps {
   profile: UserProfile;
   systemConfig: SystemConfig;
   isCloudSignedIn: boolean;
+  onSignOut?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -14,6 +15,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   profile,
   systemConfig,
   isCloudSignedIn,
+  onSignOut,
   onNotify,
 }) => {
   const [senderName, setSenderName] = useState('');
@@ -120,6 +122,20 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             {submitting ? 'Mengirim...' : 'Kirim Konfirmasi Pembayaran'}
           </button>
         </form>
+
+        {onSignOut && (
+          <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--text-muted)] truncate">{profile.email}</span>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar Akun
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
