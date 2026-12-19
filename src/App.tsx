@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {AnalyticsDashboard} from './components/AnalyticsDashboard';
+import {BindexelThreeBg} from './components/BindexelThreeBg';
 import {BrandLogo} from './components/BrandLogo';
 import {CalendarAlarmHub} from './components/CalendarAlarmHub';
 import {ErrorBoundary} from './components/ErrorBoundary';
@@ -867,6 +868,18 @@ function BindexelWorkspace() {
     setMobileMenuOpen(false);
   };
 
+  const activeThemeColors = useMemo(() => {
+    const preset = THEME_PRESETS.find((p) => p.id === workspace.profile.themePreset);
+    const primary = (preset ? preset.primary : workspace.profile.customHex || '#2563EB').toUpperCase();
+    const accent = (preset ? preset.accent : hexToSoft(primary)).toUpperCase();
+    return {
+      primary,
+      accent: preset ? preset.accent.toUpperCase() : primary,
+      soft: accent,
+    };
+  }, [workspace.profile.themePreset, workspace.profile.customHex]);
+  const activePrimaryHex = activeThemeColors.primary;
+
   if (workspace.profile.blocked) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg-surface)]">
@@ -891,19 +904,21 @@ function BindexelWorkspace() {
     );
   }
 
-  const activePrimaryHex = useMemo(() => {
-    const preset = THEME_PRESETS.find((p) => p.id === workspace.profile.themePreset);
-    return (preset ? preset.primary : workspace.profile.customHex || '#2563EB').toUpperCase();
-  }, [workspace.profile.themePreset, workspace.profile.customHex]);
-
   const ActiveTabIcon = activeNavMeta.icon;
 
   return (
-    <div className="min-h-screen flex text-[var(--text-main)]">
+    <div className="relative min-h-screen flex text-[var(--text-main)]">
+      {/* Live Theme-Reactive Three.js Ambient Background */}
+      <BindexelThreeBg
+        primaryHex={activeThemeColors.primary}
+        accentHex={activeThemeColors.accent}
+        darkMode={workspace.profile.darkMode}
+      />
+
       {/* Desktop / Laptop / iPad Landscape Floating Glass Binder Sidebar */}
       <aside
         aria-label="Sidebar Navigasi Bindexel"
-        className={`hidden lg:flex flex-col shrink-0 sticky top-3 m-3 mr-0 h-[calc(100vh-1.5rem)] rounded-3xl bindexel-dock overflow-hidden transition-all duration-200 ${
+        className={`relative z-10 hidden lg:flex flex-col shrink-0 sticky top-3 m-3 mr-0 h-[calc(100vh-1.5rem)] rounded-3xl bindexel-dock overflow-hidden transition-all duration-200 ${
           sidebarCollapsed ? 'w-[78px]' : 'w-64'
         }`}
       >
@@ -1045,7 +1060,7 @@ function BindexelWorkspace() {
       </aside>
 
       {/* Right Workspace Column */}
-      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-8">
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col pb-20 md:pb-8">
         {/* Global Maintenance / Announcement Banner */}
         {(workspace.systemConfig.maintenanceMode || workspace.systemConfig.globalAnnouncement) && (
           <div

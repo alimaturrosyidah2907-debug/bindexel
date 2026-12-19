@@ -7,9 +7,9 @@
   --primary-soft: #eff6ff;
   --accent: #38bdf8;
   --bg-surface: #ecf2fa;
-  --bg-card: #ffffff;
-  --bg-card-glass: rgba(255, 255, 255, 0.86);
-  --bg-inset: #f4f7fc;
+  --bg-card: rgba(255, 255, 255, 0.9);
+  --bg-card-glass: rgba(255, 255, 255, 0.96);
+  --bg-inset: rgba(244, 247, 252, 0.88);
   --border-subtle: rgba(15, 23, 42, 0.08);
   --border-highlight: rgba(255, 255, 255, 0.9);
   --text-main: #0f172a;
@@ -34,14 +34,14 @@
 
 .dark {
   --bg-surface: #060b16;
-  --bg-card: #10192d;
-  --bg-card-glass: rgba(16, 25, 45, 0.84);
-  --bg-inset: rgba(7, 12, 24, 0.72);
-  --border-subtle: rgba(248, 250, 252, 0.09);
+  --bg-card: rgba(16, 25, 45, 0.86);
+  --bg-card-glass: rgba(15, 23, 42, 0.94);
+  --bg-inset: rgba(7, 12, 24, 0.78);
+  --border-subtle: rgba(248, 250, 252, 0.1);
   --border-highlight: rgba(255, 255, 255, 0.08);
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
-  --primary-soft: color-mix(in srgb, var(--primary) 20%, #10192d);
+  --primary-soft: color-mix(in srgb, var(--primary) 22%, #10192d);
   --shadow-card:
     0 2px 4px rgba(0, 0, 0, 0.28),
     0 14px 32px -12px color-mix(in srgb, var(--primary) 22%, rgba(0, 0, 0, 0.55));
@@ -107,8 +107,6 @@ main :where(.rounded-2xl[class*="bg-[var(--bg-card)]"]) {
 
 .bindexel-dock {
   background: var(--bg-card-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-floating), var(--highlight-top);
 }
