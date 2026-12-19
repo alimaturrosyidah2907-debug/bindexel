@@ -24,6 +24,24 @@ class BindexelAudioEngine {
     return this.ctx;
   }
 
+  unlock(): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
     if (muted) {

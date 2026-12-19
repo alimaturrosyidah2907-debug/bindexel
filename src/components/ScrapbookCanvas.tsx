@@ -1,47 +1,37 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import Konva from 'konva';
 import {
-  Bookmark,
-  CheckCircle2,
-  CircleDot,
-  Coffee,
   Download,
+  Edit3,
   Eraser,
   Eye,
-  Flower2,
-  Frame,
   Highlighter,
   Image as ImageIcon,
-  Leaf,
   Lock,
   Maximize2,
-  MessageSquareQuote,
   Mic,
   MicOff,
   Minimize2,
-  Moon,
-  MoveDown,
-  MoveUp,
+  Palette,
   Pen,
   Pipette,
   Plus,
-  RotateCcw,
+  Redo2,
   RotateCw,
   Scissors,
   Search,
   Sparkles,
-  Stamp,
-  Star,
   Sticker,
-  StickyNote,
   Table2,
   Trash2,
   Type,
+  Undo2,
   Unlock,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type {
+  JournalFontFamily,
   JournalPage,
   JournalTemplate,
   PaperTexture,
@@ -57,6 +47,37 @@ import {
   hashPin,
   removeImageBackground,
 } from '../utils/crypto';
+import {
+  isLightHex,
+  JOURNAL_FONT_OPTIONS,
+  normalizeTableMeta,
+  PAPER_COLOR_PRESETS,
+  PAPER_TEXTURE_OPTIONS,
+  sanitizeCanvasText,
+  STICKER_CATALOG,
+  STICKER_CATEGORIES,
+  type ChecklistNoteMeta,
+  type CustomTableMeta,
+  type LabeledStickerMeta,
+  type QuoteBubbleMeta,
+  type StickerCategoryId,
+  type VectorStickerId,
+} from '../utils/scrapbookLogic';
+import {
+  buildChecklistNoteContent,
+  buildLabeledStickerContent,
+  buildQuoteBubbleContent,
+  buildTableGroupContent,
+  createStickerNode,
+} from './scrapbook/scrapbookKonva';
+import {
+  ChecklistNoteEditorModal,
+  CustomTableEditorModal,
+  LabeledStickerEditorModal,
+  PlainTextEditorModal,
+  QuoteBubbleEditorModal,
+  UploadPhotoPreviewModal,
+} from './scrapbook/ScrapbookModals';
 
 interface ScrapbookCanvasProps {
   workspace: WorkspaceState;
@@ -64,6 +85,7 @@ interface ScrapbookCanvasProps {
   onSetPages: (pages: JournalPage[]) => void;
   onUpdateProfile: (patch: Partial<WorkspaceState['profile']>) => void;
   onSoftDeleteToast: (label: string, undo: () => void) => void;
+  onNotify?: (msg: string) => void;
 }
 
 type ToolMode = 'select' | 'pen' | 'highlighter' | 'eraser' | 'eyedropper';
@@ -76,63 +98,116 @@ const TEMPLATE_PROMPTS: Record<JournalTemplate, string> = {
   blank: '',
 };
 
-type VectorStickerId =
-  | 'washi-blue'
-  | 'washi-mint'
-  | 'washi-grid'
-  | 'washi-lavender'
-  | 'star-vector'
-  | 'moon-crescent'
-  | 'sparkle-trio'
-  | 'bookmark-ribbon'
-  | 'focus-seal'
-  | 'check-badge'
-  | 'minimal-frame'
-  | 'botanical-leaf'
-  | 'flower-bloom'
-  | 'coffee-cup'
-  | 'postage-stamp'
-  | 'polaroid-tape'
-  | 'quote-bubble'
-  | 'checklist-note';
+const FONT_CLASS_MAP: Record<JournalFontFamily, string> = {
+  Caveat: 'font-caveat text-xl',
+  'Patrick Hand': 'font-patrick text-lg',
+  'Playfair Display': 'font-editorial text-base',
+  'Plus Jakarta Sans': 'text-sm',
+  Quicksand: 'font-quicksand text-sm',
+  'JetBrains Mono': 'font-mono-text text-xs',
+};
 
-const STICKER_PACK: Array<{
-  id: VectorStickerId;
-  label: string;
-  accent: string;
-}> = [
-  {id: 'washi-blue', label: 'Washi Blue', accent: '#60A5FA'},
-  {id: 'washi-mint', label: 'Washi Mint', accent: '#34D399'},
-  {id: 'washi-grid', label: 'Washi Grid', accent: '#2563EB'},
-  {id: 'washi-lavender', label: 'Washi Sky', accent: '#818CF8'},
-  {id: 'star-vector', label: 'Star Gold', accent: '#F59E0B'},
-  {id: 'moon-crescent', label: 'Crescent Moon', accent: '#38BDF8'},
-  {id: 'sparkle-trio', label: 'Sparkle Trio', accent: '#0EA5E9'},
-  {id: 'bookmark-ribbon', label: 'Bookmark', accent: '#2563EB'},
-  {id: 'focus-seal', label: 'Focus Seal', accent: '#0284C7'},
-  {id: 'check-badge', label: 'Done Badge', accent: '#10B981'},
-  {id: 'minimal-frame', label: 'Card Frame', accent: '#64748B'},
-  {id: 'botanical-leaf', label: 'Daun Estetik', accent: '#10B981'},
-  {id: 'flower-bloom', label: 'Bunga Pastel', accent: '#60A5FA'},
-  {id: 'coffee-cup', label: 'Kopi Hangat', accent: '#92400E'},
-  {id: 'postage-stamp', label: 'Prangko Pos', accent: '#1D4ED8'},
-  {id: 'polaroid-tape', label: 'Sudut Polaroid', accent: '#94A3B8'},
-  {id: 'quote-bubble', label: 'Gelembung Kutipan', accent: '#0EA5E9'},
-  {id: 'checklist-note', label: 'Memo Checklist', accent: '#2563EB'},
-];
+const PAPER_CLASS_MAP: Record<PaperTexture, string> = {
+  plain: '',
+  dotted: 'paper-dotted',
+  grid: 'paper-grid',
+  lined: 'paper-lined',
+  cornell: 'paper-cornell',
+  isometric: 'paper-isometric',
+  grain: 'paper-grain',
+};
 
-interface CustomTableConfig {
-  title: string;
-  rows: number;
-  cols: number;
-  accent: string;
-  cells: string[][];
+function createDefaultTableMeta(fontFamily: JournalFontFamily): CustomTableMeta {
+  return {
+    title: 'Jadwal / Rencana',
+    rows: 4,
+    cols: 3,
+    accent: '#2563EB',
+    fontFamily,
+    cells: [
+      ['Kolom 1', 'Kolom 2', 'Kolom 3'],
+      ['', '', ''],
+      ['', '', ''],
+      ['', '', ''],
+    ],
+  };
 }
 
-function createDefaultTableCells(rows: number, cols: number): string[][] {
-  return Array.from({length: rows}, (_, r) =>
-    Array.from({length: cols}, (_, c) => (r === 0 ? `Kolom ${c + 1}` : ''))
-  );
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = (hex || '#2563EB').replace('#', '');
+  if (clean.length !== 6) return `rgba(37,99,235,${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16) || 37;
+  const g = parseInt(clean.slice(2, 4), 16) || 99;
+  const b = parseInt(clean.slice(4, 6), 16) || 235;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function paintExportBackground(
+  layer: Konva.Layer,
+  width: number,
+  height: number,
+  texture: PaperTexture,
+  paperColor: string,
+  patternColor: string,
+  patternOpacity: number
+) {
+  layer.destroyChildren();
+  layer.add(new Konva.Rect({x: 0, y: 0, width, height, fill: paperColor}));
+  const stroke = hexToRgba(patternColor, Math.max(0.06, Math.min(0.85, patternOpacity)));
+  if (texture === 'dotted') {
+    for (let y = 16; y < height; y += 22) {
+      for (let x = 16; x < width; x += 22) {
+        layer.add(new Konva.Circle({x, y, radius: 1.2, fill: stroke}));
+      }
+    }
+  } else if (texture === 'grid') {
+    for (let x = 0; x < width; x += 24) {
+      layer.add(new Konva.Line({points: [x, 0, x, height], stroke, strokeWidth: 0.8}));
+    }
+    for (let y = 0; y < height; y += 24) {
+      layer.add(new Konva.Line({points: [0, y, width, y], stroke, strokeWidth: 0.8}));
+    }
+  } else if (texture === 'lined') {
+    for (let y = 28; y < height; y += 28) {
+      layer.add(new Konva.Line({points: [0, y, width, y], stroke, strokeWidth: 0.9}));
+    }
+  } else if (texture === 'cornell') {
+    layer.add(new Konva.Line({points: [0, 56, width, 56], stroke, strokeWidth: 1.2}));
+    layer.add(new Konva.Line({points: [130, 56, 130, height], stroke: hexToRgba('#EF4444', Math.min(0.45, patternOpacity)), strokeWidth: 1}));
+    for (let y = 84; y < height; y += 28) {
+      layer.add(new Konva.Line({points: [0, y, width, y], stroke, strokeWidth: 0.7}));
+    }
+  } else if (texture === 'isometric') {
+    const step = 28;
+    for (let i = -height; i < width + height; i += step) {
+      layer.add(new Konva.Line({points: [i, 0, i + height * 0.58, height], stroke, strokeWidth: 0.7}));
+      layer.add(new Konva.Line({points: [i, 0, i - height * 0.58, height], stroke, strokeWidth: 0.7}));
+    }
+  } else if (texture === 'grain') {
+    for (let i = 0; i < 420; i++) {
+      const gx = (i * 73) % width;
+      const gy = (i * 137) % height;
+      layer.add(new Konva.Rect({x: gx, y: gy, width: 1.5, height: 1.5, fill: stroke, opacity: 0.45}));
+    }
+  }
+  layer.draw();
+}
+
+function nodeSupportsTextEdit(node: Konva.Node | null): boolean {
+  if (!node) return false;
+  if (node instanceof Konva.Text) return true;
+  if (node instanceof Konva.Group) {
+    if (
+      node.name() === 'bindexel-table' ||
+      node.name() === 'bindexel-quote-bubble' ||
+      node.name() === 'bindexel-checklist-note' ||
+      node.name() === 'bindexel-labeled-sticker'
+    ) {
+      return true;
+    }
+    return Boolean(node.findOne('Text'));
+  }
+  return false;
 }
 
 export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
@@ -141,6 +216,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   onSetPages,
   onUpdateProfile,
   onSoftDeleteToast,
+  onNotify,
 }) => {
   const activePages = useMemo(
     () => workspace.journalPages.filter((p) => !p.deletedAt).sort((a, b) => b.updatedAtMs - a.updatedAtMs),
@@ -156,7 +232,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter || '');
   const [showTrash, setShowTrash] = useState(false);
 
-  // Canvas states
+  // Canvas tool states
   const [editMode, setEditMode] = useState(true);
   const [tool, setTool] = useState<ToolMode>('pen');
   const [strokeColor, setStrokeColor] = useState('#2563EB');
@@ -167,33 +243,65 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const [asmrMuted, setAsmrMuted] = useState(audioEngine.isMuted());
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [hasSelectedNode, setHasSelectedNode] = useState(false);
+  const [selectedNodeEditable, setSelectedNodeEditable] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [showPaperStyleBar, setShowPaperStyleBar] = useState(false);
+  const [stickerCat, setStickerCat] = useState<StickerCategoryId>('washi');
 
-  // Secret PIN & Inline Modal states (no window.prompt)
+  // Local text draft for debounced Firestore writes
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftText, setDraftText] = useState('');
+  const pagesRef = useRef(workspace.journalPages);
+  pagesRef.current = workspace.journalPages;
+  const textDebounceRef = useRef<number | null>(null);
+
+  // Secret PIN states
   const [pinInput, setPinInput] = useState('');
   const [unlockedSecrets, setUnlockedSecrets] = useState<Record<string, string>>({});
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [secretActionMode, setSecretActionMode] = useState<'lock' | 'unlock' | null>(null);
   const [secretActionPin, setSecretActionPin] = useState('');
   const [secretActionErr, setSecretActionErr] = useState('');
-  const [textEditModal, setTextEditModal] = useState<{node: Konva.Text; value: string} | null>(null);
 
-  // Custom Table Modal State
+  // Inline Editor Modals (no window.prompt!)
+  const [plainTextModal, setPlainTextModal] = useState<{
+    node: Konva.Text;
+    value: string;
+    fontSize: number;
+    fill: string;
+    fontFamily: JournalFontFamily;
+  } | null>(null);
+
+  const [quoteModal, setQuoteModal] = useState<{
+    group: Konva.Group;
+    meta: QuoteBubbleMeta;
+  } | null>(null);
+
+  const [labeledModal, setLabeledModal] = useState<{
+    group: Konva.Group;
+    meta: LabeledStickerMeta;
+  } | null>(null);
+
+  const [checklistModal, setChecklistModal] = useState<{
+    group: Konva.Group;
+    meta: ChecklistNoteMeta;
+  } | null>(null);
+
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [editingTableGroup, setEditingTableGroup] = useState<Konva.Group | null>(null);
-  const [tableConfig, setTableConfig] = useState<CustomTableConfig>({
-    title: 'Jadwal / Rencana',
-    rows: 4,
-    cols: 3,
-    accent: '#2563EB',
-    cells: createDefaultTableCells(4, 3),
-  });
+  const [tableConfig, setTableConfig] = useState<CustomTableMeta>(createDefaultTableMeta('Plus Jakarta Sans'));
 
-  // Background Remover Modal State
-  const [bgModalOpen, setBgModalOpen] = useState(false);
-  const [bgSourceDataUrl, setBgSourceDataUrl] = useState('');
-  const [bgResultDataUrl, setBgResultDataUrl] = useState('');
-  const [bgTolerance, setBgTolerance] = useState(36);
-  const [bgProcessing, setBgProcessing] = useState(false);
+  // Unified Photo Upload Preview + Remove BG Modal
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadRawUrl, setUploadRawUrl] = useState('');
+  const [uploadCutUrl, setUploadCutUrl] = useState('');
+  const [uploadRemoveBg, setUploadRemoveBg] = useState(false);
+  const [uploadTolerance, setUploadTolerance] = useState(36);
+  const [uploadProcessing, setUploadProcessing] = useState(false);
+  const [uploadPolaroid, setUploadPolaroid] = useState(true);
+  const [uploadCaption, setUploadCaption] = useState('');
+  const [uploadFileRef, setUploadFileRef] = useState<File | null>(null);
 
   // Konva refs
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +316,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const straightenTimerRef = useRef<number | null>(null);
   const startPointRef = useRef<{x: number; y: number} | null>(null);
   const undoStackRef = useRef<string[]>([]);
+  const redoStackRef = useRef<string[]>([]);
+  const layerLockedRef = useRef(layerLocked);
+  layerLockedRef.current = layerLocked;
 
   useEffect(() => {
     if (initialTagFilter) setTagFilter(initialTagFilter);
@@ -217,6 +328,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     () => activePages.find((p) => p.id === selectedId) || activePages[0] || null,
     [activePages, selectedId]
   );
+
+  // Keep local text drafts in sync on page switch
+  useEffect(() => {
+    if (currentPage) {
+      setDraftTitle(currentPage.title);
+      setDraftText(currentPage.contentText);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage?.id]);
 
   const filteredPages = useMemo(() => {
     return activePages.filter((p) => {
@@ -253,23 +373,46 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const updateCurrentPage = (patch: Partial<JournalPage>) => {
     if (!currentPage) return;
     onSetPages(
-      workspace.journalPages.map((p) =>
+      pagesRef.current.map((p) =>
         p.id === currentPage.id ? {...p, ...patch, updatedAtMs: Date.now()} : p
       )
     );
   };
 
-  const persistKonvaJson = () => {
+  const scheduleTextSave = (patch: Partial<JournalPage>) => {
+    if (textDebounceRef.current) window.clearTimeout(textDebounceRef.current);
+    textDebounceRef.current = window.setTimeout(() => {
+      updateCurrentPage(patch);
+    }, 650);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (textDebounceRef.current) window.clearTimeout(textDebounceRef.current);
+    };
+  }, []);
+
+  const syncHistoryButtons = () => {
+    setCanUndo(undoStackRef.current.length > 1);
+    setCanRedo(redoStackRef.current.length > 0);
+  };
+
+  const persistKonvaJson = (pushToHistory = true) => {
     if (!drawLayerRef.current || !currentPage) return;
     const json = drawLayerRef.current.toJSON();
-    undoStackRef.current.push(json);
-    if (undoStackRef.current.length > 20) undoStackRef.current.shift();
+    if (pushToHistory) {
+      undoStackRef.current.push(json);
+      if (undoStackRef.current.length > 25) undoStackRef.current.shift();
+      redoStackRef.current = [];
+      syncHistoryButtons();
+    }
     updateCurrentPage({konvaJson: json});
   };
 
   const selectCanvasNode = (node: Konva.Node | null) => {
     selectedNodeRef.current = node;
     setHasSelectedNode(Boolean(node));
+    setSelectedNodeEditable(nodeSupportsTextEdit(node));
     const tr = transformerRef.current;
     if (tr) {
       tr.nodes(node && editMode && !layerLocked ? [node] : []);
@@ -277,33 +420,108 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     }
   };
 
-  const hydrateCanvasNode = (node: Konva.Node, drawLayer: Konva.Layer) => {
-    node.draggable(editMode && !layerLocked && tool === 'select');
-    if (node instanceof Konva.Text) {
-      node.on('dblclick dbltap', () => {
-        setTextEditModal({node, value: node.text()});
-      });
+  const openEditorForNode = (node: Konva.Node | null) => {
+    if (!node) return;
+    if (layerLockedRef.current) {
+      onNotify?.('Layer sedang terkunci. Buka kunci terlebih dahulu untuk mengedit isi.');
+      return;
     }
-    if (node instanceof Konva.Group && node.name() === 'bindexel-table') {
-      node.on('dblclick dbltap', () => {
-        const rawMeta = node.getAttr('tableMeta');
-        if (typeof rawMeta === 'string') {
+
+    if (node instanceof Konva.Text) {
+      const f = (node.fontFamily() || 'Caveat') as JournalFontFamily;
+      setPlainTextModal({
+        node,
+        value: node.text(),
+        fontSize: Math.round(node.fontSize() || 22),
+        fill: typeof node.fill() === 'string' ? (node.fill() as string) : '#2563EB',
+        fontFamily: JOURNAL_FONT_OPTIONS.some((x) => x.id === f) ? f : 'Caveat',
+      });
+      return;
+    }
+
+    if (node instanceof Konva.Group) {
+      if (node.name() === 'bindexel-table') {
+        const raw = node.getAttr('tableMeta');
+        try {
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : {};
+          setEditingTableGroup(node);
+          setTableConfig(normalizeTableMeta(parsed));
+          setTableModalOpen(true);
+        } catch {
+          setEditingTableGroup(node);
+          setTableConfig(createDefaultTableMeta(currentPage?.fontFamily || 'Plus Jakarta Sans'));
+          setTableModalOpen(true);
+        }
+        return;
+      }
+
+      if (node.name() === 'bindexel-quote-bubble') {
+        const raw = node.getAttr('quoteMeta');
+        if (typeof raw === 'string') {
           try {
-            const meta = JSON.parse(rawMeta) as CustomTableConfig;
-            setEditingTableGroup(node);
-            setTableConfig(meta);
-            setTableModalOpen(true);
+            setQuoteModal({group: node, meta: JSON.parse(raw) as QuoteBubbleMeta});
+            return;
           } catch {
-            // Ignore malformed meta
+            // fallback below
           }
         }
+      }
+
+      if (node.name() === 'bindexel-checklist-note') {
+        const raw = node.getAttr('checklistMeta');
+        if (typeof raw === 'string') {
+          try {
+            setChecklistModal({group: node, meta: JSON.parse(raw) as ChecklistNoteMeta});
+            return;
+          } catch {
+            // fallback below
+          }
+        }
+      }
+
+      if (node.name() === 'bindexel-labeled-sticker') {
+        const raw = node.getAttr('stickerMeta');
+        if (typeof raw === 'string') {
+          try {
+            setLabeledModal({group: node, meta: JSON.parse(raw) as LabeledStickerMeta});
+            return;
+          } catch {
+            // fallback below
+          }
+        }
+      }
+
+      // Legacy group fallback: find any child Konva.Text so no element is uneditable
+      const firstText = node.findOne('Text');
+      if (firstText instanceof Konva.Text) {
+        const f = (firstText.fontFamily() || 'Plus Jakarta Sans') as JournalFontFamily;
+        setPlainTextModal({
+          node: firstText,
+          value: firstText.text(),
+          fontSize: Math.round(firstText.fontSize() || 14),
+          fill: typeof firstText.fill() === 'string' ? (firstText.fill() as string) : '#0F172A',
+          fontFamily: JOURNAL_FONT_OPTIONS.some((x) => x.id === f) ? f : 'Plus Jakarta Sans',
+        });
+      }
+    }
+  };
+
+  const openEditorRef = useRef(openEditorForNode);
+  openEditorRef.current = openEditorForNode;
+
+  const hydrateCanvasNode = (node: Konva.Node, drawLayer: Konva.Layer) => {
+    node.draggable(editMode && !layerLocked && tool === 'select');
+    node.off('dblclick dbltap');
+    if (nodeSupportsTextEdit(node)) {
+      node.on('dblclick dbltap', (e) => {
+        e.cancelBubble = true;
+        openEditorRef.current(node);
       });
     }
-    // Re-hydrate persisted Konva.Image pixels via saved imageSrc attr
+    // Re-hydrate persisted Konva.Image pixels
     const imageNodes: Konva.Image[] = [];
-    if (node instanceof Konva.Image) {
-      imageNodes.push(node);
-    } else if (node instanceof Konva.Group) {
+    if (node instanceof Konva.Image) imageNodes.push(node);
+    else if (node instanceof Konva.Group) {
       node.find('Image').forEach((sub) => {
         if (sub instanceof Konva.Image) imageNodes.push(sub);
       });
@@ -321,21 +539,36 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     });
   };
 
-  // Mount Konva stage when currentPage changes
+  const applyLayerSnapshot = (json: string) => {
+    const drawLayer = drawLayerRef.current;
+    if (!drawLayer) return;
+    drawLayer.destroyChildren();
+    selectCanvasNode(null);
+    try {
+      const parsed = Konva.Node.create(json);
+      if (parsed && typeof parsed.getChildren === 'function') {
+        [...parsed.getChildren()].forEach((c: Konva.Node) => {
+          hydrateCanvasNode(c, drawLayer);
+          drawLayer.add(c as Konva.Shape | Konva.Group);
+        });
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+    drawLayer.draw();
+    updateCurrentPage({konvaJson: json});
+  };
+
+  // Mount Konva stage on page change
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !currentPage) return;
 
     const width = Math.max(280, el.clientWidth || 720);
-    const height = Math.max(320, el.clientHeight || 420);
+    const height = Math.max(320, el.clientHeight || 440);
 
-    const stage = new Konva.Stage({
-      container: el,
-      width,
-      height,
-    });
-
-    const bgLayer = new Konva.Layer();
+    const stage = new Konva.Stage({container: el, width, height});
+    const bgLayer = new Konva.Layer({listening: false});
     const drawLayer = new Konva.Layer();
     const uiLayer = new Konva.Layer();
     const transformer = new Konva.Transformer({
@@ -348,14 +581,11 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       rotateEnabled: true,
       keepRatio: false,
       boundBoxFunc: (oldBox, newBox) => {
-        if (Math.abs(newBox.width) < 18 || Math.abs(newBox.height) < 18) {
-          return oldBox;
-        }
+        if (Math.abs(newBox.width) < 18 || Math.abs(newBox.height) < 18) return oldBox;
         return newBox;
       },
     });
     uiLayer.add(transformer);
-
     stage.add(bgLayer);
     stage.add(drawLayer);
     stage.add(uiLayer);
@@ -364,8 +594,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       try {
         const parsed = Konva.Node.create(currentPage.konvaJson);
         if (parsed && typeof parsed.getChildren === 'function') {
-          const children = [...parsed.getChildren()];
-          children.forEach((child: Konva.Node) => {
+          [...parsed.getChildren()].forEach((child: Konva.Node) => {
             hydrateCanvasNode(child, drawLayer);
             drawLayer.add(child as Konva.Shape | Konva.Group);
           });
@@ -377,6 +606,11 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     drawLayer.draw();
     uiLayer.draw();
 
+    const initialJson = drawLayer.toJSON();
+    undoStackRef.current = [initialJson];
+    redoStackRef.current = [];
+    syncHistoryButtons();
+
     stageRef.current = stage;
     bgLayerRef.current = bgLayer;
     drawLayerRef.current = drawLayer;
@@ -384,13 +618,14 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     transformerRef.current = transformer;
     selectedNodeRef.current = null;
     setHasSelectedNode(false);
+    setSelectedNodeEditable(false);
 
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
             if (!containerRef.current || !stageRef.current) return;
             const nextW = Math.max(280, containerRef.current.clientWidth || 720);
-            const nextH = Math.max(320, containerRef.current.clientHeight || 420);
+            const nextH = Math.max(320, containerRef.current.clientHeight || 440);
             stageRef.current.width(nextW);
             stageRef.current.height(nextH);
           })
@@ -407,7 +642,6 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       transformerRef.current = null;
       selectedNodeRef.current = null;
     };
-    // Re-init on page switch only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.id]);
 
@@ -429,7 +663,21 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       uiLayerRef.current?.batchDraw();
     }
 
-    stage.off('mousedown touchstart mousemove touchmove mouseup touchend click tap');
+    stage.off('mousedown touchstart mousemove touchmove mouseup touchend click tap dblclick dbltap');
+
+    stage.on('dblclick dbltap', (e) => {
+      if (!editMode) return;
+      if (e.target && e.target !== stage && e.target.getLayer() === drawLayer) {
+        let topNode: Konva.Node | null = e.target;
+        while (topNode && topNode.getParent() && topNode.getParent() !== drawLayer) {
+          topNode = topNode.getParent();
+        }
+        if (topNode && nodeSupportsTextEdit(topNode)) {
+          selectCanvasNode(topNode);
+          openEditorRef.current(topNode);
+        }
+      }
+    });
 
     stage.on('click tap', (e) => {
       if (!editMode) return;
@@ -440,16 +688,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const px = ctx.getImageData(Math.round(pos.x), Math.round(pos.y), 1, 1).data;
-          const hex = `#${[px[0], px[1], px[2]]
-            .map((c) => c.toString(16).padStart(2, '0'))
-            .join('')}`;
+          const hex = `#${[px[0], px[1], px[2]].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
           if (px[3] > 0) setStrokeColor(hex);
-        }
-        if (e.target && e.target !== stage) {
-          const fill = (e.target as Konva.Shape).fill?.();
-          if (typeof fill === 'string' && fill.startsWith('#')) {
-            setStrokeColor(fill);
-          }
         }
         setTool('pen');
         return;
@@ -472,8 +712,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     stage.on('mousedown touchstart', (e) => {
       if (!editMode) return;
       if (tool === 'select' || tool === 'eyedropper') return;
-      if (e.target !== stage && tool !== 'pen' && tool !== 'highlighter' && tool !== 'eraser') {
-        return;
+      // Let dbltap on existing text/groups open editor when dragging is off
+      if (e.target !== stage && e.target.getLayer() === drawLayer && nodeSupportsTextEdit(e.target.getParent() === drawLayer ? e.target : e.target.getParent())) {
+        if ((e.evt as MouseEvent).detail === 2) return;
       }
 
       isDrawingRef.current = true;
@@ -505,16 +746,13 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
 
       const line = activeLineRef.current;
       const shiftHeld = 'shiftKey' in e.evt && Boolean((e.evt as MouseEvent).shiftKey);
-
       if (shiftHeld && startPointRef.current) {
         line.points([startPointRef.current.x, startPointRef.current.y, pos.x, pos.y]);
       } else {
-        const pts = line.points().concat([pos.x, pos.y]);
-        line.points(pts);
+        line.points(line.points().concat([pos.x, pos.y]));
       }
       drawLayer.batchDraw();
 
-      // Auto-straighten if user holds endpoint stationary for 1s
       if (straightenTimerRef.current) window.clearTimeout(straightenTimerRef.current);
       straightenTimerRef.current = window.setTimeout(() => {
         if (isDrawingRef.current && startPointRef.current && activeLineRef.current) {
@@ -548,10 +786,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   const handleScaleSelected = (factor: number) => {
     const node = selectedNodeRef.current;
     if (!node || !drawLayerRef.current) return;
-    const nextX = Math.max(0.25, Math.min(4, node.scaleX() * factor));
-    const nextY = Math.max(0.25, Math.min(4, node.scaleY() * factor));
-    node.scaleX(nextX);
-    node.scaleY(nextY);
+    node.scaleX(Math.max(0.25, Math.min(4, node.scaleX() * factor)));
+    node.scaleY(Math.max(0.25, Math.min(4, node.scaleY() * factor)));
     transformerRef.current?.forceUpdate();
     drawLayerRef.current.batchDraw();
     uiLayerRef.current?.batchDraw();
@@ -588,13 +824,32 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       fill: strokeColor,
       draggable: !layerLocked,
     });
-    text.on('dblclick dbltap', () => {
-      setTextEditModal({node: text, value: text.text()});
-    });
+    hydrateCanvasNode(text, drawLayerRef.current);
     drawLayerRef.current.add(text);
     drawLayerRef.current.draw();
     setTool('select');
     selectCanvasNode(text);
+    persistKonvaJson();
+  };
+
+  const handleAddSticker = (stickerId: VectorStickerId) => {
+    if (!drawLayerRef.current || !editMode) return;
+    const baseX = 72 + Math.random() * 160;
+    const baseY = 48 + Math.random() * 110;
+    const node = createStickerNode(
+      stickerId,
+      baseX,
+      baseY,
+      !layerLocked,
+      currentPage?.fontFamily || 'Plus Jakarta Sans',
+      toDateKey()
+    );
+    hydrateCanvasNode(node, drawLayerRef.current);
+    drawLayerRef.current.add(node as Konva.Group | Konva.Shape);
+    drawLayerRef.current.draw();
+    setTool('select');
+    selectCanvasNode(node);
+    audioEngine.playClick();
     persistKonvaJson();
   };
 
@@ -614,388 +869,25 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     persistKonvaJson();
   };
 
-  const handleAddSticker = (stickerId: VectorStickerId) => {
-    if (!drawLayerRef.current || !editMode) return;
-    const baseX = 90 + Math.random() * 180;
-    const baseY = 50 + Math.random() * 120;
-
-    if (
-      stickerId === 'washi-blue' ||
-      stickerId === 'washi-mint' ||
-      stickerId === 'washi-grid' ||
-      stickerId === 'washi-lavender'
-    ) {
-      const fillMap: Record<string, string> = {
-        'washi-blue': '#93C5FD',
-        'washi-mint': '#A7F3D0',
-        'washi-grid': '#DBEAFE',
-        'washi-lavender': '#C7D2FE',
-      };
-      const labelMap: Record<string, string> = {
-        'washi-blue': 'WASHI // BINDEXEL',
-        'washi-mint': 'MINT // JOURNAL',
-        'washi-grid': 'GRID // ESTETIK',
-        'washi-lavender': 'SKY // SERENE',
-      };
-      const grp = new Konva.Group({
-        x: baseX,
-        y: baseY,
-        draggable: !layerLocked,
-        rotation: -5 + Math.random() * 10,
-      });
-      grp.add(
-        new Konva.Rect({
-          width: 146,
-          height: 26,
-          fill: fillMap[stickerId],
-          opacity: 0.86,
-          cornerRadius: 3,
-          ...(stickerId === 'washi-grid' ? {stroke: '#3B82F6', strokeWidth: 1, dash: [4, 2]} : {}),
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          text: labelMap[stickerId],
-          width: 146,
-          height: 26,
-          align: 'center',
-          verticalAlign: 'middle',
-          fontSize: 10,
-          fontFamily: 'Plus Jakarta Sans',
-          fontStyle: 'bold',
-          letterSpacing: 1.2,
-          fill: '#0F172A',
-        })
-      );
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'star-vector') {
-      const star = new Konva.Star({
-        x: baseX + 30,
-        y: baseY + 30,
-        numPoints: 5,
-        innerRadius: 14,
-        outerRadius: 28,
-        fill: '#FBBF24',
-        stroke: '#D97706',
-        strokeWidth: 2,
-        draggable: !layerLocked,
-      });
-      drawLayerRef.current.add(star);
-    } else if (stickerId === 'moon-crescent') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(
-        new Konva.Path({
-          data: 'M 34 6 A 24 24 0 1 0 54 42 A 19 19 0 1 1 34 6 Z',
-          fill: '#38BDF8',
-          stroke: '#0284C7',
-          strokeWidth: 1.5,
-        })
-      );
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'sparkle-trio') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(new Konva.Star({x: 24, y: 24, numPoints: 4, innerRadius: 5, outerRadius: 18, fill: '#38BDF8'}));
-      grp.add(new Konva.Star({x: 48, y: 12, numPoints: 4, innerRadius: 3, outerRadius: 10, fill: '#2563EB'}));
-      grp.add(new Konva.Star({x: 46, y: 38, numPoints: 4, innerRadius: 2.5, outerRadius: 8, fill: '#FBBF24'}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'bookmark-ribbon') {
-      const grp = new Konva.Group({
-        x: baseX,
-        y: baseY,
-        draggable: !layerLocked,
-      });
-      grp.add(
-        new Konva.Path({
-          data: 'M 0 0 H 44 V 74 L 22 58 L 0 74 Z',
-          fill: '#2563EB',
-          opacity: 0.9,
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          x: 0,
-          y: 14,
-          width: 44,
-          align: 'center',
-          text: 'TOP',
-          fontSize: 10,
-          fontStyle: 'bold',
-          fontFamily: 'Plus Jakarta Sans',
-          fill: '#FFFFFF',
-        })
-      );
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'focus-seal') {
-      const grp = new Konva.Group({
-        x: baseX + 32,
-        y: baseY + 32,
-        draggable: !layerLocked,
-      });
-      grp.add(
-        new Konva.Circle({
-          radius: 30,
-          fill: '#EFF6FF',
-          stroke: '#0EA5E9',
-          strokeWidth: 2.5,
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          x: -28,
-          y: -7,
-          width: 56,
-          align: 'center',
-          text: 'FOKUS',
-          fontSize: 11,
-          fontStyle: 'bold',
-          fontFamily: 'Plus Jakarta Sans',
-          fill: '#0369A1',
-        })
-      );
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'check-badge') {
-      const grp = new Konva.Group({
-        x: baseX,
-        y: baseY,
-        draggable: !layerLocked,
-      });
-      grp.add(
-        new Konva.Rect({
-          width: 84,
-          height: 28,
-          cornerRadius: 8,
-          fill: '#D1FAE5',
-          stroke: '#10B981',
-          strokeWidth: 1.5,
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          width: 84,
-          height: 28,
-          align: 'center',
-          verticalAlign: 'middle',
-          text: 'SELESAI',
-          fontSize: 11,
-          fontStyle: 'bold',
-          fontFamily: 'Plus Jakarta Sans',
-          fill: '#065F46',
-        })
-      );
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'botanical-leaf') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(
-        new Konva.Path({
-          data: 'M 10 52 Q 6 14 48 6 Q 44 46 10 52 Z',
-          fill: '#6EE7B7',
-          stroke: '#059669',
-          strokeWidth: 1.8,
-        })
-      );
-      grp.add(new Konva.Line({points: [10, 52, 42, 12], stroke: '#047857', strokeWidth: 1.5}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'flower-bloom') {
-      const grp = new Konva.Group({x: baseX + 28, y: baseY + 28, draggable: !layerLocked});
-      for (let i = 0; i < 6; i++) {
-        const angle = (i * Math.PI) / 3;
-        grp.add(
-          new Konva.Circle({
-            x: Math.cos(angle) * 14,
-            y: Math.sin(angle) * 14,
-            radius: 10,
-            fill: '#BFDBFE',
-            stroke: '#3B82F6',
-            strokeWidth: 1.2,
-          })
-        );
-      }
-      grp.add(new Konva.Circle({radius: 8, fill: '#FBBF24', stroke: '#D97706', strokeWidth: 1.2}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'coffee-cup') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(new Konva.Rect({x: 6, y: 18, width: 42, height: 34, cornerRadius: 8, fill: '#FDE68A', stroke: '#92400E', strokeWidth: 2}));
-      grp.add(new Konva.Circle({x: 50, y: 34, radius: 7, stroke: '#92400E', strokeWidth: 2}));
-      grp.add(new Konva.Line({points: [16, 12, 19, 4], stroke: '#64748B', strokeWidth: 1.5, lineCap: 'round'}));
-      grp.add(new Konva.Line({points: [28, 12, 31, 4], stroke: '#64748B', strokeWidth: 1.5, lineCap: 'round'}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'postage-stamp') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(new Konva.Rect({width: 82, height: 96, fill: '#EFF6FF', stroke: '#1D4ED8', strokeWidth: 2, dash: [4, 3], cornerRadius: 4}));
-      grp.add(new Konva.Rect({x: 8, y: 8, width: 66, height: 58, fill: '#DBEAFE', cornerRadius: 2}));
-      grp.add(new Konva.Text({x: 8, y: 72, width: 66, align: 'center', text: 'MEMORI', fontSize: 10, fontStyle: 'bold', fontFamily: 'Plus Jakarta Sans', fill: '#1E40AF'}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'polaroid-tape') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked, rotation: -18});
-      grp.add(new Konva.Rect({width: 72, height: 22, fill: '#CBD5E1', opacity: 0.78, stroke: '#64748B', strokeWidth: 1}));
-      grp.add(new Konva.Line({points: [8, 0, 12, 22], stroke: '#94A3B8', strokeWidth: 1}));
-      grp.add(new Konva.Line({points: [60, 0, 64, 22], stroke: '#94A3B8', strokeWidth: 1}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'quote-bubble') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(new Konva.Rect({width: 156, height: 54, cornerRadius: 12, fill: '#E0F2FE', stroke: '#0EA5E9', strokeWidth: 1.5}));
-      grp.add(new Konva.Text({x: 10, y: 12, width: 136, text: '"Hari ini cukup lakukan yang terbaik."', fontSize: 12, fontFamily: 'Caveat', fill: '#0369A1'}));
-      drawLayerRef.current.add(grp);
-    } else if (stickerId === 'checklist-note') {
-      const grp = new Konva.Group({x: baseX, y: baseY, draggable: !layerLocked});
-      grp.add(new Konva.Rect({width: 146, height: 96, cornerRadius: 8, fill: '#FEF9C3', stroke: '#EAB308', strokeWidth: 1.5}));
-      grp.add(new Konva.Text({x: 12, y: 10, text: 'TO-DO MINI', fontSize: 10, fontStyle: 'bold', fontFamily: 'Plus Jakarta Sans', fill: '#854D0E'}));
-      grp.add(new Konva.Text({x: 12, y: 30, text: '[ ] Target 1\n[ ] Target 2\n[ ] Syukur', fontSize: 12, fontFamily: 'Patrick Hand', fill: '#713F12', lineHeight: 1.35}));
-      drawLayerRef.current.add(grp);
-    } else {
-      const grp = new Konva.Group({
-        x: baseX,
-        y: baseY,
-        draggable: !layerLocked,
-      });
-      grp.add(
-        new Konva.Rect({
-          width: 150,
-          height: 92,
-          cornerRadius: 8,
-          fill: '#FFFFFF',
-          stroke: '#64748B',
-          strokeWidth: 1.5,
-          dash: [5, 4],
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          x: 10,
-          y: 10,
-          text: 'CATATAN',
-          fontSize: 10,
-          fontStyle: 'bold',
-          fontFamily: 'Plus Jakarta Sans',
-          fill: '#64748B',
-        })
-      );
-      drawLayerRef.current.add(grp);
-    }
-    drawLayerRef.current.draw();
-    setTool('select');
-    const children = drawLayerRef.current.getChildren();
-    const addedNode = children[children.length - 1] || null;
-    if (addedNode) {
-      selectCanvasNode(addedNode);
-    }
-    audioEngine.playClick();
-    persistKonvaJson();
+  const handleUndoCanvas = () => {
+    if (undoStackRef.current.length < 2) return;
+    const popped = undoStackRef.current.pop();
+    if (popped) redoStackRef.current.push(popped);
+    const prevJson = undoStackRef.current[undoStackRef.current.length - 1];
+    applyLayerSnapshot(prevJson);
+    syncHistoryButtons();
   };
 
-  const renderTableGroup = (cfg: CustomTableConfig, targetGroup?: Konva.Group | null) => {
-    if (!drawLayerRef.current) return;
-    const colW = 104;
-    const rowH = 30;
-    const titleH = cfg.title.trim() ? 26 : 0;
-    const totalW = cfg.cols * colW;
-    const totalH = titleH + cfg.rows * rowH;
-
-    const grp =
-      targetGroup ||
-      new Konva.Group({
-        x: 60,
-        y: 60,
-        draggable: !layerLocked,
-        name: 'bindexel-table',
-      });
-
-    if (targetGroup) {
-      targetGroup.destroyChildren();
-    }
-    grp.setAttr('tableMeta', JSON.stringify(cfg));
-
-    grp.add(
-      new Konva.Rect({
-        width: totalW,
-        height: totalH,
-        fill: '#FFFFFF',
-        stroke: cfg.accent,
-        strokeWidth: 1.5,
-        cornerRadius: 6,
-      })
-    );
-
-    if (titleH > 0) {
-      grp.add(
-        new Konva.Rect({
-          width: totalW,
-          height: titleH,
-          fill: cfg.accent,
-          cornerRadius: [6, 6, 0, 0],
-        })
-      );
-      grp.add(
-        new Konva.Text({
-          x: 8,
-          y: 0,
-          width: totalW - 16,
-          height: titleH,
-          verticalAlign: 'middle',
-          text: cfg.title,
-          fontSize: 11,
-          fontStyle: 'bold',
-          fontFamily: 'Plus Jakarta Sans',
-          fill: '#FFFFFF',
-        })
-      );
-    }
-
-    for (let r = 0; r < cfg.rows; r++) {
-      for (let c = 0; c < cfg.cols; c++) {
-        const cx = c * colW;
-        const cy = titleH + r * rowH;
-        const isHeader = r === 0;
-        grp.add(
-          new Konva.Rect({
-            x: cx,
-            y: cy,
-            width: colW,
-            height: rowH,
-            fill: isHeader ? '#EFF6FF' : r % 2 === 1 ? '#FFFFFF' : '#F8FAFC',
-            stroke: '#CBD5E1',
-            strokeWidth: 1,
-          })
-        );
-        grp.add(
-          new Konva.Text({
-            x: cx + 6,
-            y: cy,
-            width: colW - 12,
-            height: rowH,
-            verticalAlign: 'middle',
-            text: cfg.cells[r]?.[c] ?? '',
-            fontSize: 11,
-            fontStyle: isHeader ? 'bold' : 'normal',
-            fontFamily: 'Plus Jakarta Sans',
-            fill: isHeader ? '#1E3A8A' : '#0F172A',
-          })
-        );
-      }
-    }
-
-    if (!targetGroup) {
-      grp.on('dblclick dbltap', () => {
-        const rawMeta = grp.getAttr('tableMeta');
-        if (typeof rawMeta === 'string') {
-          try {
-            setEditingTableGroup(grp);
-            setTableConfig(JSON.parse(rawMeta) as CustomTableConfig);
-            setTableModalOpen(true);
-          } catch {
-            // Ignore
-          }
-        }
-      });
-      drawLayerRef.current.add(grp);
-    }
-    drawLayerRef.current.draw();
-    setTool('select');
-    selectCanvasNode(grp);
-    persistKonvaJson();
+  const handleRedoCanvas = () => {
+    if (redoStackRef.current.length === 0) return;
+    const nextJson = redoStackRef.current.pop();
+    if (!nextJson) return;
+    undoStackRef.current.push(nextJson);
+    applyLayerSnapshot(nextJson);
+    syncHistoryButtons();
   };
 
-  const addImageDataUrlToCanvas = (imgUrl: string, usePolaroid: boolean) => {
+  const addImageDataUrlToCanvas = (imgUrl: string, usePolaroid: boolean, caption = '') => {
     if (!drawLayerRef.current) return;
     const imgObj = new window.Image();
     imgObj.onload = () => {
@@ -1008,6 +900,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         x: 60,
         y: 50,
         draggable: !layerLocked,
+        ...(usePolaroid ? {name: 'bindexel-labeled-sticker'} : {}),
       });
       if (usePolaroid) {
         grp.add(
@@ -1015,7 +908,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
             x: -10,
             y: -10,
             width: w + 20,
-            height: h + 38,
+            height: h + 42,
             fill: '#ffffff',
             stroke: '#e2e8f0',
             strokeWidth: 1,
@@ -1025,13 +918,36 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
           })
         );
       }
-      const kImg = new Konva.Image({
-        image: imgObj,
-        width: w,
-        height: h,
-      });
+      const kImg = new Konva.Image({image: imgObj, width: w, height: h});
       kImg.setAttr('imageSrc', imgUrl);
       grp.add(kImg);
+      if (usePolaroid) {
+        const meta: LabeledStickerMeta = {
+          kind: 'polaroid-photo',
+          label: sanitizeCanvasText(caption, 80),
+          fontFamily: currentPage?.fontFamily || 'Caveat',
+          textColor: '#334155',
+        };
+        grp.setAttr('stickerMeta', JSON.stringify(meta));
+        grp.add(
+          new Konva.Text({
+            name: 'bindexel-polaroid-caption',
+            x: -2,
+            y: h + 6,
+            width: w + 4,
+            height: 22,
+            align: 'center',
+            verticalAlign: 'middle',
+            ellipsis: true,
+            wrap: 'none',
+            text: meta.label,
+            fontSize: 13,
+            fontFamily: meta.fontFamily,
+            fill: meta.textColor,
+          })
+        );
+      }
+      hydrateCanvasNode(grp, drawLayerRef.current);
       drawLayerRef.current.add(grp);
       drawLayerRef.current.draw();
       setTool('select');
@@ -1041,72 +957,87 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     imgObj.src = imgUrl;
   };
 
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !drawLayerRef.current) return;
-    const webpUrl = await compressImageToWebP(file);
-    addImageDataUrlToCanvas(webpUrl, polaroidFrame);
-    e.target.value = '';
-  };
-
-  const handleStartBgRemoval = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    setBgProcessing(true);
+  const openPhotoUploadPreview = async (file: File, defaultRemoveBg: boolean) => {
+    setUploadFileRef(file);
+    setUploadRemoveBg(defaultRemoveBg);
+    setUploadPolaroid(!defaultRemoveBg && polaroidFrame);
+    setUploadCaption('');
+    setUploadCutUrl('');
+    setUploadModalOpen(true);
+    setUploadProcessing(true);
     try {
       const rawUrl = await fileToDataUrl(file);
-      setBgSourceDataUrl(rawUrl);
-      const cutUrl = await removeImageBackground(rawUrl, bgTolerance);
-      setBgResultDataUrl(cutUrl);
-      setBgModalOpen(true);
+      setUploadRawUrl(rawUrl);
+      if (defaultRemoveBg) {
+        const cut = await removeImageBackground(rawUrl, uploadTolerance);
+        setUploadCutUrl(cut);
+      }
     } finally {
-      setBgProcessing(false);
+      setUploadProcessing(false);
     }
   };
 
-  const handleRecomputeBgRemoval = async (nextTolerance: number) => {
-    setBgTolerance(nextTolerance);
-    if (!bgSourceDataUrl) return;
-    setBgProcessing(true);
+  const handleToggleUploadRemoveBg = async (enabled: boolean) => {
+    setUploadRemoveBg(enabled);
+    if (enabled && uploadRawUrl && !uploadCutUrl) {
+      setUploadProcessing(true);
+      try {
+        const cut = await removeImageBackground(uploadRawUrl, uploadTolerance);
+        setUploadCutUrl(cut);
+      } finally {
+        setUploadProcessing(false);
+      }
+    }
+  };
+
+  const handleChangeUploadTolerance = async (nextTol: number) => {
+    setUploadTolerance(nextTol);
+    if (!uploadRawUrl || !uploadRemoveBg) return;
+    setUploadProcessing(true);
     try {
-      const cutUrl = await removeImageBackground(bgSourceDataUrl, nextTolerance);
-      setBgResultDataUrl(cutUrl);
+      const cut = await removeImageBackground(uploadRawUrl, nextTol);
+      setUploadCutUrl(cut);
     } finally {
-      setBgProcessing(false);
+      setUploadProcessing(false);
+    }
+  };
+
+  const handleConfirmInsertUpload = async () => {
+    setUploadProcessing(true);
+    try {
+      if (uploadRemoveBg && uploadCutUrl) {
+        addImageDataUrlToCanvas(uploadCutUrl, uploadPolaroid, uploadCaption);
+      } else if (uploadFileRef) {
+        const webpUrl = await compressImageToWebP(uploadFileRef);
+        addImageDataUrlToCanvas(webpUrl, uploadPolaroid, uploadCaption);
+      } else if (uploadRawUrl) {
+        addImageDataUrlToCanvas(uploadRawUrl, uploadPolaroid, uploadCaption);
+      }
+      setUploadModalOpen(false);
+      setUploadFileRef(null);
+    } finally {
+      setUploadProcessing(false);
     }
   };
 
   const handleExportPng = () => {
-    if (!stageRef.current || !currentPage) return;
+    const stage = stageRef.current;
+    const bgLayer = bgLayerRef.current;
+    if (!stage || !bgLayer || !currentPage) return;
+    const pColor = currentPage.paperColor || '#FFFFFF';
+    const patColor = currentPage.paperPatternColor || '#2563EB';
+    const patOp = currentPage.paperPatternOpacity ?? 0.22;
+    paintExportBackground(bgLayer, stage.width(), stage.height(), currentPage.paperTexture, pColor, patColor, patOp);
     uiLayerRef.current?.visible(false);
-    const dataUrl = stageRef.current.toDataURL({pixelRatio: 2});
+    const dataUrl = stage.toDataURL({pixelRatio: 2});
     uiLayerRef.current?.visible(true);
+    bgLayer.destroyChildren();
+    bgLayer.draw();
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `bindexel-${currentPage.date}.png`;
     a.click();
-  };
-
-  const handleUndoCanvas = () => {
-    if (!drawLayerRef.current || undoStackRef.current.length < 2) return;
-    undoStackRef.current.pop();
-    const prevJson = undoStackRef.current[undoStackRef.current.length - 1];
-    drawLayerRef.current.destroyChildren();
-    selectCanvasNode(null);
-    try {
-      const parsed = Konva.Node.create(prevJson);
-      parsed.getChildren().forEach((c: Konva.Node) => {
-        if (drawLayerRef.current) {
-          hydrateCanvasNode(c, drawLayerRef.current);
-          drawLayerRef.current.add(c as Konva.Shape | Konva.Group);
-        }
-      });
-    } catch {
-      // Ignore
-    }
-    drawLayerRef.current.draw();
-    updateCurrentPage({konvaJson: prevJson});
+    onNotify?.('Kanvas berhasil diekspor ke PNG beserta warna kertas dan teks.');
   };
 
   const handleCreatePage = (template: JournalTemplate) => {
@@ -1123,6 +1054,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       title: titles[template],
       template,
       paperTexture: 'dotted',
+      paperColor: '#FFFFFF',
+      paperPatternColor: '#2563EB',
+      paperPatternOpacity: 0.22,
       fontFamily: 'Caveat',
       date: toDateKey(),
       contentText: TEMPLATE_PROMPTS[template],
@@ -1142,9 +1076,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       (window as unknown as {SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown})
         .SpeechRecognition ||
       (window as unknown as {webkitSpeechRecognition?: new () => unknown}).webkitSpeechRecognition;
-    if (!SpeechRec || !currentPage) {
-      return;
-    }
+    if (!SpeechRec || !currentPage) return;
     const rec = new SpeechRec() as {
       lang: string;
       interimResults: boolean;
@@ -1158,9 +1090,9 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
     rec.onresult = (ev) => {
       const transcript = ev.results[0]?.[0]?.transcript || '';
       if (transcript) {
-        updateCurrentPage({
-          contentText: `${currentPage.contentText}${currentPage.contentText ? '\n' : ''}${transcript}`,
-        });
+        const nextText = `${draftText}${draftText ? '\n' : ''}${transcript}`;
+        setDraftText(nextText);
+        updateCurrentPage({contentText: nextText});
       }
     };
     rec.onend = () => setRecordingVoice(false);
@@ -1191,21 +1123,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
       return;
     }
     if (secretActionMode === 'lock') {
-      const encrypted = await encryptSecretText(currentPage.contentText, secretActionPin);
-      updateCurrentPage({
-        isSecretLocked: true,
-        encryptedContent: encrypted,
-        contentText: '',
-      });
+      const encrypted = await encryptSecretText(draftText, secretActionPin);
+      updateCurrentPage({isSecretLocked: true, encryptedContent: encrypted, contentText: ''});
+      setDraftText('');
     } else {
       const plain = currentPage.encryptedContent
         ? await decryptSecretText(currentPage.encryptedContent, secretActionPin)
-        : currentPage.contentText;
-      updateCurrentPage({
-        isSecretLocked: false,
-        contentText: plain,
-        encryptedContent: '',
-      });
+        : draftText;
+      updateCurrentPage({isSecretLocked: false, contentText: plain, encryptedContent: ''});
+      setDraftText(plain);
     }
     setSecretActionMode(null);
     setSecretActionPin('');
@@ -1222,27 +1148,25 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
   };
 
   const isTimeCapsuleLocked =
-    Boolean(currentPage?.timeCapsuleUnlockDate) &&
-    currentPage!.timeCapsuleUnlockDate! > toDateKey();
+    Boolean(currentPage?.timeCapsuleUnlockDate) && currentPage!.timeCapsuleUnlockDate! > toDateKey();
 
-  const paperClass: Record<PaperTexture, string> = {
-    dotted: 'paper-dotted',
-    grid: 'paper-grid',
-    lined: 'paper-lined',
-    plain: '',
-  };
+  const effectivePaperColor = currentPage?.paperColor || '#FFFFFF';
+  const effectivePatternColor = currentPage?.paperPatternColor || '#2563EB';
+  const effectivePatternOpacity = currentPage?.paperPatternOpacity ?? 0.22;
+  const paperIsLight = isLightHex(effectivePaperColor);
 
-  const fontClassMap = {
-    Caveat: 'font-caveat text-xl',
-    'Patrick Hand': 'font-patrick text-lg',
-    'Playfair Display': 'font-editorial text-base',
-    'Plus Jakarta Sans': 'text-sm',
-  };
+  const paperSurfaceStyle = {
+    backgroundColor: effectivePaperColor,
+    color: paperIsLight ? '#0F172A' : '#E2E8F0',
+    ['--paper-pattern-color' as string]: hexToRgba(effectivePatternColor, effectivePatternOpacity),
+  } as React.CSSProperties;
+
+  const visibleStickers = STICKER_CATALOG.filter((s) => s.category === stickerCat);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Toolbar: Templates, Search, Trash */}
-      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-[var(--text-muted)] mr-1">+ Halaman Baru:</span>
           {(
@@ -1296,8 +1220,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         </div>
       </div>
 
-      {/* Main Split: Page List + Scrapbook Editor */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Main Split: Page List + Scrapbook Studio */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Sidebar Page List */}
         <aside className="lg:col-span-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-2 max-h-[680px] overflow-y-auto">
           {showTrash ? (
@@ -1315,11 +1239,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          onSetPages(
-                            workspace.journalPages.map((item) =>
-                              item.id === p.id ? {...item, deletedAt: undefined} : item
-                            )
-                          )
+                          onSetPages(workspace.journalPages.map((item) => (item.id === p.id ? {...item, deletedAt: undefined} : item)))
                         }
                         className="text-xs text-[var(--primary)] font-medium"
                       >
@@ -1327,9 +1247,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          onSetPages(workspace.journalPages.filter((item) => item.id !== p.id))
-                        }
+                        onClick={() => onSetPages(workspace.journalPages.filter((item) => item.id !== p.id))}
                         className="text-xs text-rose-600 font-medium"
                       >
                         Hapus Permanen
@@ -1339,6 +1257,10 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                 ))
               )}
             </>
+          ) : filteredPages.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] p-3 text-center">
+              Belum ada halaman tersimpan.
+            </p>
           ) : (
             filteredPages.map((p) => (
               <button
@@ -1367,7 +1289,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         </aside>
 
         {/* Active Scrapbook Workspace */}
-        <div className="lg:col-span-9 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-5">
+        <div className="lg:col-span-9 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 sm:p-6 space-y-4">
           {!currentPage ? (
             <div className="py-12 text-center space-y-3">
               <p className="text-sm text-[var(--text-muted)]">
@@ -1384,12 +1306,15 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
           ) : (
             <>
               {/* Metadata Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
                 <input
                   type="text"
-                  value={currentPage.title}
-                  onChange={(e) => updateCurrentPage({title: e.target.value})}
-                  className="text-lg font-editorial font-bold bg-transparent focus:outline-none flex-1 min-w-[200px]"
+                  value={draftTitle}
+                  onChange={(e) => {
+                    setDraftTitle(e.target.value);
+                    scheduleTextSave({title: e.target.value});
+                  }}
+                  className="text-lg font-editorial font-bold bg-transparent focus:outline-none flex-1 min-w-[180px]"
                   aria-label="Judul halaman jurnal"
                 />
                 <div className="flex flex-wrap items-center gap-2">
@@ -1400,33 +1325,17 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                     aria-label="Tanggal halaman jurnal"
                     className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-num"
                   />
-                  <select
-                    value={currentPage.paperTexture}
-                    onChange={(e) => updateCurrentPage({paperTexture: e.target.value as PaperTexture})}
-                    aria-label="Tekstur kertas"
-                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                  <button
+                    type="button"
+                    onClick={() => setShowPaperStyleBar((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                      showPaperStyleBar
+                        ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                    }`}
                   >
-                    <option value="dotted">Kertas Dotted</option>
-                    <option value="grid">Kertas Grid</option>
-                    <option value="lined">Kertas Lined</option>
-                    <option value="plain">Kertas Polos</option>
-                  </select>
-                  <select
-                    value={currentPage.fontFamily}
-                    onChange={(e) =>
-                      updateCurrentPage({
-                        fontFamily: e.target.value as JournalPage['fontFamily'],
-                      })
-                    }
-                    aria-label="Pilih font jurnal"
-                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-                  >
-                    <option value="Caveat">Caveat (Handwriting)</option>
-                    <option value="Patrick Hand">Patrick Hand</option>
-                    <option value="Playfair Display">Playfair Display</option>
-                    <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
-                  </select>
-
+                    <Palette className="w-3.5 h-3.5" /> Kertas &amp; Gaya
+                  </button>
                   <button
                     type="button"
                     onClick={handleToggleSecretLock}
@@ -1442,16 +1351,13 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       </>
                     )}
                   </button>
-
                   <button
                     type="button"
                     onClick={() => {
                       const prev = workspace.journalPages;
                       onSetPages(
                         workspace.journalPages.map((p) =>
-                          p.id === currentPage.id
-                            ? {...p, deletedAt: new Date().toISOString()}
-                            : p
+                          p.id === currentPage.id ? {...p, deletedAt: new Date().toISOString()} : p
                         )
                       );
                       onSoftDeleteToast('Halaman dipindah ke Sampah', () => onSetPages(prev));
@@ -1463,6 +1369,101 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Collapsible Paper & Typography Bar */}
+              {showPaperStyleBar && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-[var(--text-muted)] mr-1">Warna Kertas:</span>
+                    {PAPER_COLOR_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={preset.label}
+                        onClick={() =>
+                          updateCurrentPage({
+                            paperColor: preset.color,
+                            paperPatternColor: preset.patternColor,
+                          })
+                        }
+                        className={`w-6 h-6 rounded-lg border ${
+                          effectivePaperColor.toLowerCase() === preset.color.toLowerCase()
+                            ? 'ring-2 ring-[var(--primary)] ring-offset-1'
+                            : 'border-[var(--border-subtle)]'
+                        }`}
+                        style={{backgroundColor: preset.color}}
+                        aria-label={`Pilih kertas ${preset.label}`}
+                      />
+                    ))}
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium pl-1 cursor-pointer">
+                      <span className="text-[var(--text-muted)]">Custom:</span>
+                      <input
+                        type="color"
+                        value={effectivePaperColor}
+                        onChange={(e) => updateCurrentPage({paperColor: e.target.value})}
+                        className="w-7 h-6 rounded border border-[var(--border-subtle)] cursor-pointer"
+                        aria-label="Warna kertas kustom"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">Model Kertas</span>
+                      <select
+                        value={currentPage.paperTexture}
+                        onChange={(e) => updateCurrentPage({paperTexture: e.target.value as PaperTexture})}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]"
+                      >
+                        {PAPER_TEXTURE_OPTIONS.map((t) => (
+                          <option key={t.id} value={t.id}>{t.label}</option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">Font Jurnal &amp; Stiker</span>
+                      <select
+                        value={currentPage.fontFamily}
+                        onChange={(e) => updateCurrentPage({fontFamily: e.target.value as JournalFontFamily})}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]"
+                      >
+                        {JOURNAL_FONT_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>{f.label} — {f.styleLabel}</option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">Warna Pola</span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={effectivePatternColor}
+                          onChange={(e) => updateCurrentPage({paperPatternColor: e.target.value})}
+                          className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] cursor-pointer"
+                        />
+                        <span className="font-mono-num text-[11px]">{effectivePatternColor}</span>
+                      </div>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                        Opasitas Pola ({Math.round(effectivePatternOpacity * 100)}%)
+                      </span>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={0.65}
+                        step={0.05}
+                        value={effectivePatternOpacity}
+                        onChange={(e) => updateCurrentPage({paperPatternOpacity: Number(e.target.value)})}
+                        className="w-full accent-[var(--primary)] mt-1.5"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {/* Time Capsule & Secret Guard */}
               {isTimeCapsuleLocked ? (
@@ -1498,31 +1499,33 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                 </div>
               ) : (
                 <>
-                  {/* Text Journal Area + Voice-to-Journal + Time Capsule + Hashtags */}
-                  <div className={`rounded-xl border border-[var(--border-subtle)] p-4 bg-white dark:bg-slate-900/70 ${paperClass[currentPage.paperTexture]}`}>
+                  {/* Text Journal Area synced with Paper Color & Font */}
+                  <div
+                    className={`rounded-xl border border-[var(--border-subtle)] p-4 ${PAPER_CLASS_MAP[currentPage.paperTexture]}`}
+                    style={paperSurfaceStyle}
+                  >
                     <textarea
                       rows={3}
-                      value={
-                        currentPage.isSecretLocked
-                          ? unlockedSecrets[currentPage.id] || ''
-                          : currentPage.contentText
-                      }
+                      value={currentPage.isSecretLocked ? unlockedSecrets[currentPage.id] || '' : draftText}
                       readOnly={currentPage.isSecretLocked}
-                      onChange={(e) => updateCurrentPage({contentText: e.target.value})}
+                      onChange={(e) => {
+                        setDraftText(e.target.value);
+                        scheduleTextSave({contentText: e.target.value});
+                      }}
                       placeholder="Tuliskan isi hati, catatan syukur, atau dikte lewat suara..."
-                      className={`w-full bg-transparent resize-y focus:outline-none leading-7 boss-blur-target ${fontClassMap[currentPage.fontFamily]}`}
+                      className={`w-full bg-transparent resize-y focus:outline-none leading-7 boss-blur-target ${
+                        FONT_CLASS_MAP[currentPage.fontFamily] || 'text-sm'
+                      }`}
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleVoiceToJournal}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium ${
-                          recordingVoice
-                            ? 'border-rose-500 text-rose-600 bg-rose-50'
-                            : 'border-[var(--border-subtle)]'
+                          recordingVoice ? 'border-rose-500 text-rose-600 bg-rose-50' : 'border-[var(--border-subtle)]'
                         }`}
                       >
                         {recordingVoice ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -1555,9 +1558,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                               })
                             }
                             className={`px-2.5 py-1 rounded-lg text-xs font-medium ${
-                              active
-                                ? 'bg-[var(--primary)] text-white'
-                                : 'bg-slate-100 dark:bg-slate-800 text-[var(--text-muted)]'
+                              active ? 'bg-[var(--primary)] text-white' : 'bg-slate-100 dark:bg-slate-800 text-[var(--text-muted)]'
                             }`}
                           >
                             {ht}
@@ -1570,20 +1571,18 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
               )}
 
               {/* Konva.js Creative Scrapbook Canvas Toolbar */}
-              <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setEditMode(!editMode)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                        editMode
-                          ? 'bg-[var(--primary)] text-white'
-                          : 'bg-slate-200 dark:bg-slate-700 text-[var(--text-main)]'
+                        editMode ? 'bg-[var(--primary)] text-white' : 'bg-slate-200 dark:bg-slate-700 text-[var(--text-main)]'
                       }`}
                     >
                       {editMode ? <Pen className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      {editMode ? 'Edit Mode' : 'View Mode (Aman Scroll)'}
+                      {editMode ? 'Edit Mode' : 'View Mode'}
                     </button>
 
                     {(
@@ -1625,7 +1624,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       value={strokeWidth}
                       onChange={(e) => setStrokeWidth(Number(e.target.value))}
                       aria-label="Ketebalan garis"
-                      className="w-20 accent-[var(--primary)]"
+                      className="w-16 sm:w-20 accent-[var(--primary)]"
                     />
                     <input
                       type="range"
@@ -1635,7 +1634,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       value={opacity}
                       onChange={(e) => setOpacity(Number(e.target.value))}
                       aria-label="Transparansi"
-                      className="w-16 accent-[var(--primary)]"
+                      className="w-14 accent-[var(--primary)]"
                     />
                   </div>
 
@@ -1651,26 +1650,38 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                       type="button"
                       onClick={() => {
                         setEditingTableGroup(null);
-                        setTableConfig({
-                          title: 'Jadwal / Rencana',
-                          rows: 4,
-                          cols: 3,
-                          accent: '#2563EB',
-                          cells: createDefaultTableCells(4, 3),
-                        });
+                        setTableConfig(createDefaultTableMeta(currentPage.fontFamily || 'Plus Jakarta Sans'));
                         setTableModalOpen(true);
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)]"
                     >
                       <Table2 className="w-3.5 h-3.5 text-[var(--primary)]" /> Tabel Custom
                     </button>
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium cursor-pointer">
+                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium cursor-pointer hover:border-[var(--primary)]">
                       <ImageIcon className="w-3.5 h-3.5" /> Foto WebP
-                      <input type="file" accept="image/*" onChange={(e) => void handleUploadImage(e)} className="hidden" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) void openPhotoUploadPreview(file, false);
+                        }}
+                        className="hidden"
+                      />
                     </label>
                     <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium cursor-pointer hover:border-[var(--primary)]">
                       <Scissors className="w-3.5 h-3.5 text-[var(--primary)]" /> Hapus BG Foto
-                      <input type="file" accept="image/*" onChange={(e) => void handleStartBgRemoval(e)} className="hidden" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) void openPhotoUploadPreview(file, true);
+                        }}
+                        className="hidden"
+                      />
                     </label>
                     <button
                       type="button"
@@ -1691,27 +1702,28 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={!canUndo}
                       onClick={handleUndoCanvas}
                       aria-label="Undo kanvas"
-                      className="p-1.5 rounded-lg border border-[var(--border-subtle)]"
+                      className="p-1.5 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
+                      <Undo2 className="w-3.5 h-3.5" />
                     </button>
-                    {hasSelectedNode && (
-                      <button
-                        type="button"
-                        onClick={handleDeleteSelectedNode}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-600 text-xs font-medium"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" /> Hapus Elemen
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={!canRedo}
+                      onClick={handleRedoCanvas}
+                      aria-label="Redo kanvas"
+                      className="p-1.5 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={handleClearCanvas}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-muted)] hover:text-rose-600"
                     >
-                      Bersihkan Kanvas
+                      Bersihkan
                     </button>
                     <button
                       type="button"
@@ -1735,99 +1747,113 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                   </div>
                 </div>
 
-                {/* Sticker & Washi Tape Drawer (18 Aesthetic Stickers) */}
-                <div className="space-y-2">
+                {/* Categorized 31 Modern Aesthetic Stickers Drawer */}
+                <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--text-muted)]">
-                      Stiker Estetik &amp; Washi Tape ({STICKER_PACK.length}):
-                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {STICKER_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setStickerCat(cat.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                            stickerCat === cat.id
+                              ? 'bg-[var(--primary)] text-white'
+                              : 'bg-[var(--bg-card)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      Tips: Tahan Shift 1 detik untuk garis lurus · Double-klik teks/tabel untuk edit
+                      {STICKER_CATALOG.length} stiker · Double-klik/tap teks &amp; tabel untuk edit
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto pr-1">
-                    {STICKER_PACK.map((st) => {
-                      const renderPreviewIcon = () => {
-                        if (st.id === 'star-vector') return <Star className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'moon-crescent') return <Moon className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'bookmark-ribbon') return <Bookmark className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'focus-seal') return <CircleDot className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'check-badge') return <CheckCircle2 className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'minimal-frame') return <Frame className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'botanical-leaf') return <Leaf className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'flower-bloom') return <Flower2 className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'coffee-cup') return <Coffee className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'postage-stamp') return <Stamp className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'quote-bubble') return <MessageSquareQuote className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        if (st.id === 'checklist-note') return <StickyNote className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                        return <Sparkles className="w-3.5 h-3.5" style={{color: st.accent}} />;
-                      };
-                      return (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => handleAddSticker(st.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)]"
-                        >
-                          {renderPreviewIcon()}
-                          <span>{st.label}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {visibleStickers.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => handleAddSticker(st.id)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-medium hover:border-[var(--primary)] transition-colors"
+                      >
+                        <Sparkles className="w-3 h-3 shrink-0" style={{color: st.accent}} />
+                        <span>{st.label}</span>
+                        {st.editable && (
+                          <span className="text-[9px] font-bold text-[var(--text-muted)] border border-[var(--border-subtle)] rounded px-1">
+                            Teks
+                          </span>
+                        )}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* Selected Element Transform Toolbar */}
-                {hasSelectedNode && editMode && !layerLocked && (
+                {/* Selected Element Transform + Edit Isi Toolbar */}
+                {hasSelectedNode && editMode && (
                   <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--primary-soft)] border border-[var(--primary)]/30">
                     <span className="text-[11px] font-semibold text-[var(--primary)]">
-                      Elemen Dipilih · Tarik sudut untuk ubah ukuran / putar
+                      {layerLocked
+                        ? 'Layer terkunci — buka kunci untuk mengubah'
+                        : 'Elemen Dipilih · Tarik sudut atau gunakan kontrol di samping'}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleScaleSelected(1.15)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
-                      >
-                        <Maximize2 className="w-3 h-3" /> Perbesar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleScaleSelected(0.87)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
-                      >
-                        <Minimize2 className="w-3 h-3" /> Perkecil
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRotateSelected(15)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
-                      >
-                        <RotateCw className="w-3 h-3" /> Putar 15°
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleLayerOrderSelected('up')}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
-                        title="Pindah ke depan"
-                      >
-                        <MoveUp className="w-3 h-3" /> Depan
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleLayerOrderSelected('down')}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
-                        title="Pindah ke belakang"
-                      >
-                        <MoveDown className="w-3 h-3" /> Belakang
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDeleteSelectedNode}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 text-rose-600 text-[11px] font-medium"
-                      >
-                        <Trash2 className="w-3 h-3" /> Hapus
-                      </button>
+                      {selectedNodeEditable && (
+                        <button
+                          type="button"
+                          onClick={() => openEditorForNode(selectedNodeRef.current)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--primary)] text-white text-[11px] font-semibold hover:opacity-90"
+                        >
+                          <Edit3 className="w-3 h-3" /> Edit Isi
+                        </button>
+                      )}
+                      {!layerLocked && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleScaleSelected(1.15)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                          >
+                            <Maximize2 className="w-3 h-3" /> Perbesar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleScaleSelected(0.87)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                          >
+                            <Minimize2 className="w-3 h-3" /> Perkecil
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRotateSelected(15)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium hover:border-[var(--primary)]"
+                          >
+                            <RotateCw className="w-3 h-3" /> Putar 15°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLayerOrderSelected('up')}
+                            className="px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
+                          >
+                            Depan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLayerOrderSelected('down')}
+                            className="px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium"
+                          >
+                            Belakang
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDeleteSelectedNode}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 text-rose-600 text-[11px] font-medium"
+                          >
+                            <Trash2 className="w-3 h-3" /> Hapus
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1835,8 +1861,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
                 {/* Konva Canvas Mount */}
                 <div
                   data-testid="konva-scrapbook-stage"
-                  className={`rounded-xl border border-[var(--border-subtle)] overflow-hidden bg-white dark:bg-slate-900 ${paperClass[currentPage.paperTexture]}`}
-                  style={{touchAction: editMode ? 'none' : 'pan-y'}}
+                  className={`rounded-xl border border-[var(--border-subtle)] overflow-hidden ${PAPER_CLASS_MAP[currentPage.paperTexture]}`}
+                  style={{...paperSurfaceStyle, touchAction: editMode ? 'none' : 'pan-y'}}
                 >
                   <div ref={containerRef} className="w-full h-[340px] sm:h-[420px] lg:h-[460px]" />
                 </div>
@@ -1863,11 +1889,7 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center font-mono-num text-lg"
             />
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium"
-              >
+              <button type="button" onClick={() => setPinModalOpen(false)} className="px-3 py-1.5 rounded-lg text-xs font-medium">
                 Batal
               </button>
               <button
@@ -1895,13 +1917,8 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
             className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4"
           >
             <h3 className="text-base font-semibold">
-              {secretActionMode === 'lock'
-                ? 'Kunci & Enkripsi Halaman (AES-GCM)'
-                : 'Buka Kunci Enkripsi Halaman'}
+              {secretActionMode === 'lock' ? 'Kunci & Enkripsi Halaman (AES-GCM)' : 'Buka Kunci Enkripsi Halaman'}
             </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Masukkan PIN 4-digit untuk {secretActionMode === 'lock' ? 'mengenkripsi' : 'membuka'} catatan ini.
-            </p>
             <input
               type="password"
               maxLength={4}
@@ -1913,17 +1930,10 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
             />
             {secretActionErr && <p className="text-xs text-rose-600">{secretActionErr}</p>}
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setSecretActionMode(null)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium"
-              >
+              <button type="button" onClick={() => setSecretActionMode(null)} className="px-3 py-1.5 rounded-lg text-xs font-medium">
                 Batal
               </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-medium"
-              >
+              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-medium">
                 Konfirmasi
               </button>
             </div>
@@ -1931,261 +1941,128 @@ export const ScrapbookCanvas: React.FC<ScrapbookCanvasProps> = ({
         </div>
       )}
 
-      {/* Inline Text Node Editor Modal */}
-      {textEditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              textEditModal.node.text(textEditModal.value);
-              drawLayerRef.current?.draw();
-              persistKonvaJson();
-              setTextEditModal(null);
-            }}
-            className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4"
-          >
-            <h3 className="text-base font-semibold">Edit Teks Kanvas</h3>
-            <input
-              type="text"
-              value={textEditModal.value}
-              onChange={(e) => setTextEditModal((m) => (m ? {...m, value: e.target.value} : null))}
-              autoFocus
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-sm"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTextEditModal(null)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-medium"
-              >
-                Simpan Teks
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* Modular Text / Quote / Sticker / Checklist / Table / Photo Upload Modals */}
+      {plainTextModal && (
+        <PlainTextEditorModal
+          value={plainTextModal.value}
+          fontSize={plainTextModal.fontSize}
+          fill={plainTextModal.fill}
+          fontFamily={plainTextModal.fontFamily}
+          onChangeValue={(value) => setPlainTextModal((m) => (m ? {...m, value} : null))}
+          onChangeFontSize={(fontSize) => setPlainTextModal((m) => (m ? {...m, fontSize} : null))}
+          onChangeFill={(fill) => setPlainTextModal((m) => (m ? {...m, fill} : null))}
+          onChangeFontFamily={(fontFamily) => setPlainTextModal((m) => (m ? {...m, fontFamily} : null))}
+          onSave={() => {
+            plainTextModal.node.text(sanitizeCanvasText(plainTextModal.value));
+            plainTextModal.node.fontSize(plainTextModal.fontSize);
+            plainTextModal.node.fill(plainTextModal.fill);
+            plainTextModal.node.fontFamily(plainTextModal.fontFamily);
+            drawLayerRef.current?.draw();
+            transformerRef.current?.forceUpdate();
+            uiLayerRef.current?.batchDraw();
+            persistKonvaJson();
+            setPlainTextModal(null);
+          }}
+          onClose={() => setPlainTextModal(null)}
+        />
       )}
 
-      {/* Custom Table Builder / Editor Modal */}
+      {quoteModal && (
+        <QuoteBubbleEditorModal
+          meta={quoteModal.meta}
+          onChange={(meta) => setQuoteModal((m) => (m ? {...m, meta} : null))}
+          onSave={() => {
+            buildQuoteBubbleContent(quoteModal.group, quoteModal.meta);
+            drawLayerRef.current?.draw();
+            transformerRef.current?.forceUpdate();
+            uiLayerRef.current?.batchDraw();
+            persistKonvaJson();
+            setQuoteModal(null);
+          }}
+          onClose={() => setQuoteModal(null)}
+        />
+      )}
+
+      {labeledModal && (
+        <LabeledStickerEditorModal
+          meta={labeledModal.meta}
+          onChange={(meta) => setLabeledModal((m) => (m ? {...m, meta} : null))}
+          onSave={() => {
+            buildLabeledStickerContent(labeledModal.group, labeledModal.meta);
+            drawLayerRef.current?.draw();
+            transformerRef.current?.forceUpdate();
+            uiLayerRef.current?.batchDraw();
+            persistKonvaJson();
+            setLabeledModal(null);
+          }}
+          onClose={() => setLabeledModal(null)}
+        />
+      )}
+
+      {checklistModal && (
+        <ChecklistNoteEditorModal
+          meta={checklistModal.meta}
+          onChange={(meta) => setChecklistModal((m) => (m ? {...m, meta} : null))}
+          onSave={() => {
+            buildChecklistNoteContent(checklistModal.group, checklistModal.meta);
+            drawLayerRef.current?.draw();
+            transformerRef.current?.forceUpdate();
+            uiLayerRef.current?.batchDraw();
+            persistKonvaJson();
+            setChecklistModal(null);
+          }}
+          onClose={() => setChecklistModal(null)}
+        />
+      )}
+
       {tableModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              renderTableGroup(tableConfig, editingTableGroup);
-              setTableModalOpen(false);
-              setEditingTableGroup(null);
-            }}
-            className="w-full max-w-2xl rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4 my-8"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold">
-                {editingTableGroup ? 'Edit Tabel Custom di Kanvas' : 'Buat Tabel Custom Estetik'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setTableModalOpen(false);
-                  setEditingTableGroup(null);
-                }}
-                className="text-xs text-[var(--text-muted)]"
-              >
-                Tutup
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-              <input
-                type="text"
-                value={tableConfig.title}
-                onChange={(e) => setTableConfig((c) => ({...c, title: e.target.value}))}
-                placeholder="Judul Tabel"
-                className="sm:col-span-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-              />
-              <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs">
-                <span>Baris:</span>
-                <input
-                  type="number"
-                  min={2}
-                  max={8}
-                  value={tableConfig.rows}
-                  onChange={(e) => {
-                    const nextRows = Math.max(2, Math.min(8, Number(e.target.value) || 2));
-                    setTableConfig((c) => ({
-                      ...c,
-                      rows: nextRows,
-                      cells: Array.from({length: nextRows}, (_, r) =>
-                        Array.from({length: c.cols}, (_, col) => c.cells[r]?.[col] ?? (r === 0 ? `Kolom ${col + 1}` : ''))
-                      ),
-                    }));
-                  }}
-                  className="w-12 bg-transparent font-mono-num font-bold"
-                />
-              </label>
-              <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs">
-                <span>Kolom:</span>
-                <input
-                  type="number"
-                  min={2}
-                  max={5}
-                  value={tableConfig.cols}
-                  onChange={(e) => {
-                    const nextCols = Math.max(2, Math.min(5, Number(e.target.value) || 2));
-                    setTableConfig((c) => ({
-                      ...c,
-                      cols: nextCols,
-                      cells: Array.from({length: c.rows}, (_, r) =>
-                        Array.from({length: nextCols}, (_, col) => c.cells[r]?.[col] ?? (r === 0 ? `Kolom ${col + 1}` : ''))
-                      ),
-                    }));
-                  }}
-                  className="w-12 bg-transparent font-mono-num font-bold"
-                />
-              </label>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-[var(--text-muted)]">Warna Aksen Header:</span>
-              {['#2563EB', '#0EA5E9', '#059669', '#6366F1', '#475569'].map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  onClick={() => setTableConfig((c) => ({...c, accent: hex}))}
-                  style={{backgroundColor: hex}}
-                  className={`w-6 h-6 rounded-lg ${tableConfig.accent === hex ? 'ring-2 ring-offset-2 ring-blue-500' : ''}`}
-                />
-              ))}
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  {Array.from({length: tableConfig.rows}).map((_, rIdx) => (
-                    <tr key={rIdx}>
-                      {Array.from({length: tableConfig.cols}).map((__, cIdx) => (
-                        <td key={cIdx} className="p-1">
-                          <input
-                            type="text"
-                            value={tableConfig.cells[rIdx]?.[cIdx] ?? ''}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setTableConfig((c) => {
-                                const nextCells = c.cells.map((row) => [...row]);
-                                if (!nextCells[rIdx]) nextCells[rIdx] = [];
-                                nextCells[rIdx][cIdx] = val;
-                                return {...c, cells: nextCells};
-                              });
-                            }}
-                            placeholder={rIdx === 0 ? `Header ${cIdx + 1}` : 'Isi sel...'}
-                            className={`w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs ${
-                              rIdx === 0 ? 'bg-blue-50 dark:bg-blue-950/40 font-semibold' : 'bg-[var(--bg-surface)]'
-                            }`}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTableModalOpen(false);
-                  setEditingTableGroup(null);
-                }}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)]"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold"
-              >
-                {editingTableGroup ? 'Perbarui Tabel' : 'Masukkan ke Kanvas'}
-              </button>
-            </div>
-          </form>
-        </div>
+        <CustomTableEditorModal
+          editing={Boolean(editingTableGroup)}
+          meta={tableConfig}
+          onChange={setTableConfig}
+          onSave={() => {
+            if (!drawLayerRef.current) return;
+            const grp =
+              editingTableGroup ||
+              new Konva.Group({x: 60, y: 60, draggable: !layerLocked, name: 'bindexel-table'});
+            buildTableGroupContent(grp, tableConfig);
+            if (!editingTableGroup) {
+              hydrateCanvasNode(grp, drawLayerRef.current);
+              drawLayerRef.current.add(grp);
+            }
+            drawLayerRef.current.draw();
+            setTool('select');
+            selectCanvasNode(grp);
+            persistKonvaJson();
+            setTableModalOpen(false);
+            setEditingTableGroup(null);
+          }}
+          onClose={() => {
+            setTableModalOpen(false);
+            setEditingTableGroup(null);
+          }}
+        />
       )}
 
-      {/* Photo Background Removal Modal */}
-      {bgModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
-            <h3 className="text-base font-semibold">Hapus Background Foto Otomatis</h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Sesuaikan sensitivitas pemotongan latar belakang sebelum menempelkan stiker foto transparan ke kanvas scrapbook.
-            </p>
-
-            <div
-              className="w-full h-56 rounded-xl border border-[var(--border-subtle)] flex items-center justify-center overflow-hidden p-3"
-              style={{
-                backgroundImage:
-                  'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-                backgroundSize: '16px 16px',
-                backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-              }}
-            >
-              {bgProcessing ? (
-                <span className="text-xs font-semibold text-[var(--primary)]">Memproses transparansi...</span>
-              ) : (
-                bgResultDataUrl && (
-                  <img
-                    src={bgResultDataUrl}
-                    alt="Preview foto tanpa background"
-                    className="max-h-full max-w-full object-contain"
-                  />
-                )
-              )}
-            </div>
-
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span>Toleransi Hapus Latar</span>
-                <span className="font-mono-num font-bold">{bgTolerance}</span>
-              </div>
-              <input
-                type="range"
-                min={10}
-                max={90}
-                value={bgTolerance}
-                onChange={(e) => void handleRecomputeBgRemoval(Number(e.target.value))}
-                className="w-full accent-[var(--primary)]"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBgModalOpen(false)}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={!bgResultDataUrl || bgProcessing}
-                onClick={() => {
-                  if (bgResultDataUrl) {
-                    addImageDataUrlToCanvas(bgResultDataUrl, false);
-                  }
-                  setBgModalOpen(false);
-                }}
-                className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-50"
-              >
-                Tempelkan ke Kanvas
-              </button>
-            </div>
-          </div>
-        </div>
+      {uploadModalOpen && (
+        <UploadPhotoPreviewModal
+          rawUrl={uploadRawUrl}
+          cutUrl={uploadCutUrl}
+          enableRemoveBg={uploadRemoveBg}
+          tolerance={uploadTolerance}
+          processing={uploadProcessing}
+          usePolaroid={uploadPolaroid}
+          caption={uploadCaption}
+          onToggleRemoveBg={(val) => void handleToggleUploadRemoveBg(val)}
+          onChangeTolerance={(t) => void handleChangeUploadTolerance(t)}
+          onTogglePolaroid={setUploadPolaroid}
+          onChangeCaption={setUploadCaption}
+          onInsert={() => void handleConfirmInsertUpload()}
+          onClose={() => {
+            setUploadModalOpen(false);
+            setUploadFileRef(null);
+          }}
+        />
       )}
     </div>
   );

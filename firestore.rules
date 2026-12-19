@@ -51,6 +51,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'uid', 'email', 'role', 'isPremium', 'firstTopupUsed',
         'createdAt', 'updatedAt', 'nickname', 'fullName', 'birthDate',
+        'gender', 'profileCompleted',
         'mbtiType', 'loveLanguage', 'hateLanguage', 'temperament', 'intelligenceType',
         'chronotype', 'stressResponse', 'enneagramType', 'personalitySyncedAtMs',
         'journalReminderEnabled', 'journalReminderTime',
@@ -71,6 +72,8 @@ service cloud.firestore {
       && data.nickname is string && data.nickname.size() >= 3 && data.nickname.size() <= 20
       && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 80))
       && (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20))
+      && (!('gender' in data) || data.gender in ['female', 'male', 'unspecified'])
+      && (!('profileCompleted' in data) || data.profileCompleted is bool)
       && (!('mbtiType' in data) || (data.mbtiType is string && data.mbtiType.size() <= 8))
       && (!('loveLanguage' in data) || (data.loveLanguage is list && data.loveLanguage.size() <= 5))
       && (!('hateLanguage' in data) || (data.hateLanguage is list && data.hateLanguage.size() <= 8))
@@ -110,14 +113,18 @@ service cloud.firestore {
     function isValidJournalPage(data, uid) {
       return data.keys().hasAll(['uid', 'title', 'template', 'paperTexture', 'date', 'createdAt', 'updatedAt'])
       && data.keys().hasOnly([
-        'uid', 'title', 'template', 'paperTexture', 'fontFamily', 'date',
+        'uid', 'title', 'template', 'paperTexture', 'paperColor',
+        'paperPatternColor', 'paperPatternOpacity', 'fontFamily', 'date',
         'contentText', 'hashtags', 'konvaJson', 'isSecretLocked',
         'encryptedContent', 'timeCapsuleUnlockDate', 'deletedAt', 'createdAt', 'updatedAt'
       ])
       && data.uid == uid
       && data.title is string && data.title.size() <= 140
       && data.template in ['curhat', 'gratitude', 'todo', 'weekly', 'blank']
-      && data.paperTexture in ['dotted', 'grid', 'lined', 'plain']
+      && data.paperTexture in ['plain', 'dotted', 'grid', 'lined', 'cornell', 'isometric', 'grain']
+      && (!('paperColor' in data) || (data.paperColor is string && data.paperColor.size() <= 24))
+      && (!('paperPatternColor' in data) || (data.paperPatternColor is string && data.paperPatternColor.size() <= 24))
+      && (!('paperPatternOpacity' in data) || (data.paperPatternOpacity is number && data.paperPatternOpacity >= 0 && data.paperPatternOpacity <= 1))
       && (!('fontFamily' in data) || (data.fontFamily is string && data.fontFamily.size() <= 40))
       && data.date is string && data.date.size() <= 20
       && (!('contentText' in data) || (data.contentText is string && data.contentText.size() <= 15000))
@@ -387,7 +394,7 @@ service cloud.firestore {
               )
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'updatedAt', 'nickname', 'fullName', 'birthDate', 'mbtiType',
+              'updatedAt', 'nickname', 'fullName', 'birthDate', 'gender', 'profileCompleted', 'mbtiType',
               'loveLanguage', 'hateLanguage', 'temperament', 'intelligenceType',
               'chronotype', 'stressResponse', 'enneagramType', 'personalitySyncedAtMs',
               'journalReminderEnabled', 'journalReminderTime',
@@ -399,7 +406,459 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(uid) && isAdminOwner();
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdminOwner());
+
+      // ================================================================
+      // Private Study Hub Data (Strictly Owner-Only — NO other account access)
+      // Path: /users/{uid}/private_data/hub/{subcol}/{docId}
+      // ================================================================
+      function isSafeHttpUrl(url) {
+        return url is string && url.size() <= 500 && (url == '' || url.matches('^https?://.+'));
+      }
+
+      function isValidStudySubject(data, uid) {
+        return data.keys().hasAll(['uid', 'name', 'color', 'targetMinutesPerWeek', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'category', 'color', 'targetMinutesPerWeek', 'targetPassingScore',
+          'description', 'status', 'deletedAt', 'legacyStudyGoalId', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('category' in data) || (data.category is string && data.category.size() <= 50))
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 24
+        && data.targetMinutesPerWeek is number && data.targetMinutesPerWeek >= 0 && data.targetMinutesPerWeek <= 10080
+        && (!('targetPassingScore' in data) || (data.targetPassingScore is number && data.targetPassingScore >= 0 && data.targetPassingScore <= 100))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && data.status in ['active', 'archived', 'completed']
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+        && (!('legacyStudyGoalId' in data) || (data.legacyStudyGoalId is string && data.legacyStudyGoalId.size() <= 128))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyMaterial(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'mastery', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'title', 'notes', 'referenceUrl', 'mastery',
+          'targetDate', 'reviewDate', 'reviewStage', 'priority',
+          'deletedAt', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 30000))
+        && (!('referenceUrl' in data) || isSafeHttpUrl(data.referenceUrl))
+        && data.mastery in ['not_started', 'confused', 'understood']
+        && (!('targetDate' in data) || (data.targetDate is string && data.targetDate.size() <= 20))
+        && (!('reviewDate' in data) || (data.reviewDate is string && data.reviewDate.size() <= 20))
+        && (!('reviewStage' in data) || (data.reviewStage is number && data.reviewStage >= 0 && data.reviewStage <= 10))
+        && data.priority is number && data.priority >= 0 && data.priority <= 10000
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudySession(data, uid) {
+        return data.keys().hasAll(['uid', 'date', 'durationMinutes', 'mode', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'subjectNameSnapshot', 'materialId', 'date',
+          'startedAtMs', 'endedAtMs', 'durationMinutes', 'mode', 'note',
+          'xpAwarded', 'coinsAwarded', 'createdAt'
+        ])
+        && data.uid == uid
+        && (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128))
+        && (!('subjectNameSnapshot' in data) || (data.subjectNameSnapshot is string && data.subjectNameSnapshot.size() <= 100))
+        && (!('materialId' in data) || (data.materialId is string && data.materialId.size() <= 128))
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && (!('startedAtMs' in data) || (data.startedAtMs is number && data.startedAtMs >= 0))
+        && (!('endedAtMs' in data) || (data.endedAtMs is number && data.endedAtMs >= 0))
+        && data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 720
+        && data.mode in ['focus', 'short_break', 'long_break', 'manual']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && (!('xpAwarded' in data) || (data.xpAwarded is number && data.xpAwarded >= 0 && data.xpAwarded <= 500))
+        && (!('coinsAwarded' in data) || (data.coinsAwarded is number && data.coinsAwarded >= 0 && data.coinsAwarded <= 500))
+        && data.createdAt is timestamp;
+      }
+
+      function isValidStudyQuiz(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'questions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'title', 'sourceType', 'sourceDocTitle',
+          'difficulty', 'questions', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('sourceType' in data) || data.sourceType in ['manual', 'pdf_material', 'pdf_bank', 'json_import'])
+        && (!('sourceDocTitle' in data) || (data.sourceDocTitle is string && data.sourceDocTitle.size() <= 160))
+        && (!('difficulty' in data) || data.difficulty in ['mudah', 'sedang', 'sulit'])
+        && data.questions is list && data.questions.size() <= 100
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyCycle(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'blocks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'subjectId', 'title', 'blocks', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.blocks is list && data.blocks.size() <= 60
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyMistake(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'questionId', 'prompt', 'reason', 'resolved', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'quizId', 'questionId', 'prompt', 'topic',
+          'selectedOptionText', 'correctOptionText', 'explanation',
+          'reason', 'wrongCount', 'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && (!('quizId' in data) || (data.quizId is string && data.quizId.size() <= 128))
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 120))
+        && (!('selectedOptionText' in data) || (data.selectedOptionText is string && data.selectedOptionText.size() <= 600))
+        && (!('correctOptionText' in data) || (data.correctOptionText is string && data.correctOptionText.size() <= 600))
+        && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000))
+        && data.reason in ['kurang_teliti', 'lupa_konsep', 'salah_tafsir']
+        && (!('wrongCount' in data) || (data.wrongCount is number && data.wrongCount >= 1 && data.wrongCount <= 1000))
+        && data.resolved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyLab(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'steps', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'title', 'description', 'steps', 'notes',
+          'resultUrl', 'screenshotDataUrl', 'completed', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.steps is list && data.steps.size() <= 40
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 10000))
+        && (!('resultUrl' in data) || isSafeHttpUrl(data.resultUrl))
+        && (!('screenshotDataUrl' in data) || (data.screenshotDataUrl is string && data.screenshotDataUrl.size() <= 250000))
+        && (!('completed' in data) || data.completed is bool)
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyCheatSheet(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'subjectId', 'title', 'content', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.content is string && data.content.size() <= 30000
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyDoc(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'title', 'totalPages', 'lastReadPage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'title', 'author', 'referenceUrl',
+          'totalPages', 'lastReadPage', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('author' in data) || (data.author is string && data.author.size() <= 100))
+        && (!('referenceUrl' in data) || isSafeHttpUrl(data.referenceUrl))
+        && data.totalPages is number && data.totalPages >= 0 && data.totalPages <= 10000
+        && data.lastReadPage is number && data.lastReadPage >= 0 && data.lastReadPage <= 10000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyFlashcard(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'front', 'back', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'sourceRef', 'front', 'back', 'status',
+          'reviewDate', 'reviewStage', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && (!('sourceRef' in data) || (data.sourceRef is string && data.sourceRef.size() <= 160))
+        && data.front is string && data.front.size() >= 1 && data.front.size() <= 1000
+        && data.back is string && data.back.size() >= 1 && data.back.size() <= 2000
+        && data.status in ['new', 'review', 'known']
+        && (!('reviewDate' in data) || (data.reviewDate is string && data.reviewDate.size() <= 20))
+        && (!('reviewStage' in data) || (data.reviewStage is number && data.reviewStage >= 0 && data.reviewStage <= 10))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyAttempt(data, uid) {
+        return data.keys().hasAll(['uid', 'subjectId', 'quizId', 'mode', 'scorePercent', 'correctCount', 'totalCount', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'subjectId', 'quizId', 'quizTitle', 'mode', 'date',
+          'scorePercent', 'correctCount', 'totalCount', 'durationSec',
+          'topicBreakdown', 'createdAt'
+        ])
+        && data.uid == uid
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.quizId is string && data.quizId.size() >= 1 && data.quizId.size() <= 128
+        && (!('quizTitle' in data) || (data.quizTitle is string && data.quizTitle.size() <= 160))
+        && data.mode in ['practice', 'exam', 'mistake_drill']
+        && (!('date' in data) || (data.date is string && data.date.size() <= 20))
+        && data.scorePercent is number && data.scorePercent >= 0 && data.scorePercent <= 100
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 500
+        && data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 500
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && (!('topicBreakdown' in data) || (data.topicBreakdown is list && data.topicBreakdown.size() <= 40))
+        && data.createdAt is timestamp;
+      }
+
+      match /private_data/hub/study_subjects/{subjectId} {
+        allow get: if isValidId(uid) && isValidId(subjectId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(subjectId) && isOwner(uid) && isValidStudySubject(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(subjectId) && isOwner(uid) && isValidStudySubject(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(subjectId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_materials/{materialId} {
+        allow get: if isValidId(uid) && isValidId(materialId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(materialId) && isOwner(uid) && isValidStudyMaterial(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(materialId) && isOwner(uid) && isValidStudyMaterial(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(materialId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_sessions/{sessionId} {
+        allow get: if isValidId(uid) && isValidId(sessionId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(sessionId) && isOwner(uid) && isValidStudySession(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(sessionId) && isOwner(uid) && isValidStudySession(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(sessionId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_quizzes/{quizId} {
+        allow get: if isValidId(uid) && isValidId(quizId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(quizId) && isOwner(uid) && isValidStudyQuiz(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(quizId) && isOwner(uid) && isValidStudyQuiz(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(quizId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_cycles/{cycleId} {
+        allow get: if isValidId(uid) && isValidId(cycleId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(cycleId) && isOwner(uid) && isValidStudyCycle(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(cycleId) && isOwner(uid) && isValidStudyCycle(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(cycleId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_mistakes/{mistakeId} {
+        allow get: if isValidId(uid) && isValidId(mistakeId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(mistakeId) && isOwner(uid) && isValidStudyMistake(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(mistakeId) && isOwner(uid) && isValidStudyMistake(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(mistakeId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_labs/{labId} {
+        allow get: if isValidId(uid) && isValidId(labId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(labId) && isOwner(uid) && isValidStudyLab(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(labId) && isOwner(uid) && isValidStudyLab(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(labId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_cheatsheets/{sheetId} {
+        allow get: if isValidId(uid) && isValidId(sheetId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(sheetId) && isOwner(uid) && isValidStudyCheatSheet(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(sheetId) && isOwner(uid) && isValidStudyCheatSheet(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(sheetId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_docs/{docId} {
+        allow get: if isValidId(uid) && isValidId(docId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(docId) && isOwner(uid) && isValidStudyDoc(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(docId) && isOwner(uid) && isValidStudyDoc(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(docId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_flashcards/{cardId} {
+        allow get: if isValidId(uid) && isValidId(cardId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(cardId) && isOwner(uid) && isValidStudyFlashcard(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(cardId) && isOwner(uid) && isValidStudyFlashcard(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(cardId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_attempts/{attemptId} {
+        allow get: if isValidId(uid) && isValidId(attemptId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(attemptId) && isOwner(uid) && isValidStudyAttempt(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(attemptId) && isOwner(uid) && isValidStudyAttempt(incoming(), uid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(uid) && isValidId(attemptId) && isOwner(uid);
+      }
+
+      // ================================================================
+      // Private Spiritual Checklist, Logs, Todos, Steps & Study Plans
+      // Strictly Owner-Only (NO other account access)
+      // ================================================================
+      function isValidSpiritualChecklistItem(data, uid) {
+        return data.keys().hasAll(['uid', 'religionMode', 'label', 'category', 'frequency', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'religionMode', 'label', 'category', 'frequency', 'isDefault', 'sortOrder', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && data.religionMode in ['islam', 'kristen', 'katolik', 'hindu', 'buddha', 'konghucu', 'universal']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.frequency is string && data.frequency.size() >= 1 && data.frequency.size() <= 40
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidSpiritualLog(data, uid) {
+        return data.keys().hasAll(['uid', 'date', 'religionMode', 'completedIds', 'totalActiveCount', 'uzurMode', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'date', 'religionMode', 'completedIds', 'completedLabels', 'totalActiveCount', 'uzurMode', 'updatedAtMs', 'updatedAt'])
+        && data.uid == uid
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.religionMode in ['islam', 'kristen', 'katolik', 'hindu', 'buddha', 'konghucu', 'universal']
+        && data.completedIds is list && data.completedIds.size() <= 60
+        && (!('completedLabels' in data) || (data.completedLabels is list && data.completedLabels.size() <= 60))
+        && data.totalActiveCount is number && data.totalActiveCount >= 0 && data.totalActiveCount <= 100
+        && data.uzurMode is bool
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidTodoItem(data, uid) {
+        return data.keys().hasAll(['uid', 'title', 'category', 'priority', 'targetDate', 'completed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'title', 'category', 'priority', 'targetDate', 'targetTime', 'note', 'completed', 'completedAtMs', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 60
+        && data.priority in ['high', 'medium', 'low']
+        && data.targetDate is string && data.targetDate.size() >= 1 && data.targetDate.size() <= 20
+        && (!('targetTime' in data) || (data.targetTime is string && data.targetTime.size() <= 10))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && data.completed is bool
+        && (!('completedAtMs' in data) || (data.completedAtMs is number && data.completedAtMs >= 0))
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidTodoLog(data, uid) {
+        return data.keys().hasAll(['uid', 'todoId', 'title', 'category', 'priority', 'taskDate', 'action', 'loggedAtMs', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'todoId', 'title', 'category', 'priority', 'taskDate', 'action', 'note', 'loggedAtMs', 'createdAt'])
+        && data.uid == uid
+        && data.todoId is string && data.todoId.size() >= 1 && data.todoId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 60
+        && data.priority in ['high', 'medium', 'low']
+        && data.taskDate is string && data.taskDate.size() >= 1 && data.taskDate.size() <= 20
+        && data.action in ['created', 'completed', 'reopened', 'moved', 'updated', 'deleted']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && data.loggedAtMs is number && data.loggedAtMs >= 0
+        && data.createdAt is timestamp;
+      }
+
+      function isValidStepLog(data, uid) {
+        return data.keys().hasAll(['uid', 'date', 'steps', 'distanceMeters', 'source', 'targetSteps', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'date', 'steps', 'distanceMeters', 'source', 'targetSteps', 'updatedAtMs', 'updatedAt'])
+        && data.uid == uid
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.steps is number && data.steps >= 0 && data.steps <= 200000
+        && data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 200000
+        && data.source in ['motion', 'gps', 'native', 'manual']
+        && data.targetSteps is number && data.targetSteps >= 500 && data.targetSteps <= 100000
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0))
+        && data.updatedAt is timestamp;
+      }
+
+      function isValidStudyPlan(data, uid) {
+        return data.keys().hasAll(['uid', 'title', 'startDate', 'endDate', 'restDays', 'preferredTime', 'maxSessionMinutes', 'includeBufferDays', 'loadLevel', 'recommendedDays', 'totalMinutes', 'topics', 'sessions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'subjectId', 'title', 'startDate', 'endDate', 'restDays', 'preferredTime', 'maxSessionMinutes', 'includeBufferDays', 'loadLevel', 'recommendedDays', 'totalMinutes', 'topics', 'sessions', 'lazyModeDate', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() <= 20
+        && data.restDays is list && data.restDays.size() <= 7
+        && data.preferredTime in ['pagi', 'siang', 'sore', 'malam']
+        && data.maxSessionMinutes is number && data.maxSessionMinutes >= 10 && data.maxSessionMinutes <= 120
+        && data.includeBufferDays is bool
+        && data.loadLevel in ['Santai', 'Pas', 'Padat', 'Rawan Burnout']
+        && data.recommendedDays is number && data.recommendedDays >= 1 && data.recommendedDays <= 365
+        && data.totalMinutes is number && data.totalMinutes >= 0 && data.totalMinutes <= 100000
+        && data.topics is list && data.topics.size() <= 100
+        && data.sessions is list && data.sessions.size() <= 250
+        && (!('lazyModeDate' in data) || (data.lazyModeDate is string && data.lazyModeDate.size() <= 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+      }
+
+      match /private_data/hub/spiritual_checklist_items/{itemId} {
+        allow get: if isValidId(uid) && isValidId(itemId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(itemId) && isOwner(uid) && isValidSpiritualChecklistItem(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(itemId) && isOwner(uid) && isValidSpiritualChecklistItem(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(itemId) && isOwner(uid);
+      }
+
+      match /private_data/hub/spiritual_logs/{logId} {
+        allow get: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create, update: if isValidId(uid) && isValidId(logId) && isOwner(uid) && isValidSpiritualLog(incoming(), uid) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+      }
+
+      match /private_data/hub/todos/{todoId} {
+        allow get: if isValidId(uid) && isValidId(todoId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(todoId) && isOwner(uid) && isValidTodoItem(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(todoId) && isOwner(uid) && isValidTodoItem(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(todoId) && isOwner(uid);
+      }
+
+      match /private_data/hub/todo_logs/{logId} {
+        allow get: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(logId) && isOwner(uid) && isValidTodoLog(incoming(), uid) && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+      }
+
+      match /private_data/hub/step_logs/{logId} {
+        allow get: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create, update: if isValidId(uid) && isValidId(logId) && isOwner(uid) && isValidStepLog(incoming(), uid) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(logId) && isOwner(uid);
+      }
+
+      match /private_data/hub/study_plans/{planId} {
+        allow get: if isValidId(uid) && isValidId(planId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(planId) && isOwner(uid) && isValidStudyPlan(incoming(), uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(planId) && isOwner(uid) && isValidStudyPlan(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(planId) && isOwner(uid);
+      }
 
       // User Subcollections (Master Gate via UID ownership)
       match /journalPages/{pageId} {

@@ -1,0 +1,246 @@
+import {GoogleGenAI} from '@google/genai';
+
+/**
+ * Serverless API template for PDF / Material Text -> Auto Quiz Generator.
+ *
+ * Security & Cost Guardrails:
+ * - Reads GEMINI_API_KEY strictly from server-side environment variables.
+ * - Requires a valid Firebase Auth ID token in Authorization: Bearer <token>.
+ * - Enforces payload size, extracted text length (<= 45,000 chars), page range (<= 15),
+ *   question count (5..30), daily per-user quota, and 45-second timeout.
+ * - Rejects image-only / scanned PDFs clearly without hallucinating questions.
+ * - Never persists uploaded document text (`store: false`).
+ *
+ * Required Env Vars on Serverless Host (Vercel / Cloud Run / Node):
+ *   GEMINI_API_KEY       — Google AI API key (server-side only)
+ *   FIREBASE_WEB_API_KEY — Public Firebase Web API key (for Identity Toolkit token lookup)
+ */
+
+interface ReqLike {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+interface ResLike {
+  status: (code: number) => ResLike;
+  json: (payload: unknown) => unknown;
+}
+
+interface GenerateQuizBody {
+  subjectName?: string;
+  inputType?: 'pdf_material' | 'pdf_bank';
+  pageRangeLabel?: string;
+  pageCount?: number;
+  questionCount?: number;
+  difficulty?: 'mudah' | 'sedang' | 'sulit';
+  outputMode?: 'multiple_choice' | 'checklist' | 'mixed';
+  sourceDocTitle?: string;
+  extractedText?: string;
+}
+
+const MAX_TEXT_CHARS = 45_000;
+const MIN_TEXT_CHARS = 120;
+const MAX_PAGES = 15;
+const MIN_QUESTIONS = 5;
+const MAX_QUESTIONS = 30;
+const REQUEST_TIMEOUT_MS = 45_000;
+const DAILY_USER_QUOTA = 15;
+
+// Simple in-memory per-instance quota tracker (replace with Redis/Firestore for multi-instance prod)
+const quotaMap = new Map<string, {day: string; count: number}>();
+
+function getUtcDayKey(): string {
+  const now = new Date();
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+}
+
+function checkAndIncrementQuota(uid: string): boolean {
+  const day = getUtcDayKey();
+  const entry = quotaMap.get(uid);
+  if (!entry || entry.day !== day) {
+    quotaMap.set(uid, {day, count: 1});
+    return true;
+  }
+  if (entry.count >= DAILY_USER_QUOTA) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+async function verifyFirebaseIdToken(authHeader: string | undefined): Promise<{uid: string; email?: string} | null> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) return null;
+
+  const firebaseApiKey = process.env.FIREBASE_WEB_API_KEY;
+  if (!firebaseApiKey) return null;
+
+  const resp = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({idToken}),
+    },
+  );
+  if (!resp.ok) return null;
+  const json = (await resp.json()) as {users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>};
+  const user = json.users?.[0];
+  if (!user?.localId || user.emailVerified === false) return null;
+  return {uid: user.localId, email: user.email};
+}
+
+function extractJsonArrayOrObject(rawText: string): unknown {
+  const fenced = rawText.match(/```json\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : rawText.trim();
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error('Respons tidak berformat JSON valid.');
+  }
+}
+
+export default async function handler(req: ReqLike, res: ResLike) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({error: 'Metode tidak didukung. Gunakan POST.'});
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({
+      error: 'Layanan generator belum dikonfigurasi di server. Gunakan fitur Import JSON Manual untuk saat ini.',
+    });
+  }
+
+  const rawAuth = req.headers.authorization;
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  const user = await verifyFirebaseIdToken(authHeader);
+  if (!user) {
+    return res.status(401).json({error: 'Autentikasi akun diperlukan untuk membuat soal.'});
+  }
+
+  if (!checkAndIncrementQuota(user.uid)) {
+    return res.status(429).json({
+      error: `Batas harian generator (${DAILY_USER_QUOTA} permintaan/hari) tercapai. Silakan coba lagi besok.`,
+    });
+  }
+
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as GenerateQuizBody;
+  const extractedText = String(body.extractedText || '').replace(/\s+/g, ' ').trim();
+  if (extractedText.length < MIN_TEXT_CHARS) {
+    return res.status(422).json({
+      error: 'Teks terlalu sedikit atau file PDF tampak berupa hasil scan/gambar. Unggah PDF berbasis teks atau tempel teks materi secara manual.',
+    });
+  }
+  if (extractedText.length > MAX_TEXT_CHARS) {
+    return res.status(413).json({
+      error: `Ukuran teks melebihi batas aman (${MAX_TEXT_CHARS} karakter). Kurangi rentang halaman menjadi maksimal ${MAX_PAGES} halaman.`,
+    });
+  }
+
+  const pageCount = Number(body.pageCount || 1);
+  if (!Number.isFinite(pageCount) || pageCount > MAX_PAGES) {
+    return res.status(400).json({error: `Rentang halaman maksimal ${MAX_PAGES} halaman per proses.`});
+  }
+
+  const questionCount = Math.min(MAX_QUESTIONS, Math.max(MIN_QUESTIONS, Math.round(Number(body.questionCount || 10))));
+  const difficulty = body.difficulty === 'mudah' || body.difficulty === 'sulit' ? body.difficulty : 'sedang';
+  const inputType = body.inputType === 'pdf_bank' ? 'pdf_bank' : 'pdf_material';
+  const outputMode = body.outputMode === 'checklist' || body.outputMode === 'mixed' ? body.outputMode : 'multiple_choice';
+  const subjectName = String(body.subjectName || 'Pelajaran').slice(0, 80);
+  const sourceDocTitle = String(body.sourceDocTitle || 'Dokumen PDF').slice(0, 140);
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {headers: {'User-Agent': 'aistudio-build'}},
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const prompt = [
+      `Kamu adalah pembuat soal ujian & verifikator fakta untuk aplikasi belajar Bindexel.`,
+      `Mata pelajaran: ${subjectName}. Sumber: ${sourceDocTitle} (${body.pageRangeLabel || `${pageCount} halaman`}).`,
+      `Jenis input: ${inputType === 'pdf_bank' ? 'PDF Bank Soal (prioritaskan kunci jawaban bawaan dari dokumen jika ada)' : 'PDF Materi'}.`,
+      `Buat ${questionCount} butir dengan tingkat kesulitan "${difficulty}" dan mode "${outputMode}" dalam Bahasa Indonesia.`,
+      `Aturan wajib:`,
+      `1. Kunci jawaban WAJIB terikat pada "correctOptionId" (id opsi, misal "opt_2"), BUKAN huruf A/B/C/D/E.`,
+      `2. Jika sumber berupa PDF Bank Soal dan kunci bawaannya bertentangan dengan hasil pencarian Google, pertahankan kunci dokumen atau tandai verifyBadge: "perlu_dicek" dan jelaskan perbedaannya di "conflictNote".`,
+      `3. Gunakan label verifyBadge hanya salah satu: "cocok_pdf", "didukung_google", atau "perlu_dicek".`,
+      `4. Cantumkan "pdfPageRef" bila terlihat nomor halaman di teks.`,
+      `5. Jawab HANYA dengan JSON murni tanpa teks pengantar dengan struktur:`,
+      `{"title":"...","questions":[{"id":"q_1","prompt":"...","topic":"...","kind":"multiple_choice","options":[{"id":"opt_1","text":"..."},{"id":"opt_2","text":"..."},{"id":"opt_3","text":"..."},{"id":"opt_4","text":"..."}],"correctOptionId":"opt_2","explanation":"...","pdfPageRef":"hal. 1","verifyBadge":"didukung_google","conflictNote":"","difficulty":"${difficulty}","checklistHint":[]}]}`,
+      `--- TEKS SUMBER ---`,
+      extractedText,
+    ].join('\n');
+
+    const interaction = await ai.interactions.create(
+      {
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{type: 'google_search'}],
+        store: false,
+        response_format: {type: 'text'},
+      },
+      {signal: controller.signal},
+    );
+
+    const outputText = (interaction as {output?: {text?: string}; steps?: Array<{type?: string; content?: Array<{text?: string; annotations?: Array<{type?: string; title?: string; url?: string}>}>}>});
+    const citations: Array<{title: string; url: string}> = [];
+    let collectedText = '';
+
+    for (const step of outputText.steps || []) {
+      for (const part of step.content || []) {
+        if (typeof part.text === 'string') {
+          collectedText += part.text;
+        }
+        for (const ann of part.annotations || []) {
+          if (ann.type === 'url_citation' && ann.url && /^https?:\/\//i.test(ann.url)) {
+            if (!citations.some((c) => c.url === ann.url)) {
+              citations.push({title: ann.title || ann.url, url: ann.url});
+            }
+          }
+        }
+      }
+    }
+    if (!collectedText && typeof outputText.output?.text === 'string') {
+      collectedText = outputText.output.text;
+    }
+
+    const parsed = extractJsonArrayOrObject(collectedText) as {title?: string; questions?: Array<Record<string, unknown>>};
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
+    if (rawQuestions.length === 0) {
+      return res.status(502).json({error: 'Hasil pembuatan soal kosong. Coba ulangi dengan potongan teks yang lebih jelas.'});
+    }
+
+    const sanitizedQuestions = rawQuestions.slice(0, MAX_QUESTIONS).map((q, idx) => ({
+      ...q,
+      id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `q_${idx + 1}`,
+      citations: citations.slice(0, 4),
+    }));
+
+    return res.status(200).json({
+      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : `Kuis ${sourceDocTitle}`,
+      difficulty,
+      sourceType: inputType,
+      sourceDocTitle,
+      questions: sanitizedQuestions,
+      sources: citations.slice(0, 10),
+    });
+  } catch (err) {
+    const msg = err instanceof Error && err.name === 'AbortError'
+      ? 'Waktu pemrosesan habis. Kurangi jumlah halaman atau jumlah soal lalu coba lagi.'
+      : 'Terjadi kendala saat membuat soal otomatis. Silakan coba lagi atau gunakan Import JSON Manual.';
+    return res.status(500).json({error: msg});
+  } finally {
+    clearTimeout(timer);
+  }
+}

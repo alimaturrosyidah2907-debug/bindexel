@@ -33,18 +33,23 @@ export type TrackerPaletteId = 'default' | 'lavender' | 'matcha' | 'caramel' | '
 export type MainTabId =
   | 'dashboard'
   | 'calendar'
+  | 'todos'
   | 'trackers'
+  | 'study'
   | 'finance'
   | 'scrapbook'
   | 'spiritual'
   | 'self_discovery'
   | 'leagues_shop'
+  | 'history'
   | 'settings';
 
 export type LinkedModuleId =
   | 'dashboard'
   | 'calendar'
+  | 'todos'
   | 'trackers'
+  | 'study'
   | 'finance'
   | 'scrapbook'
   | 'spiritual'
@@ -52,7 +57,23 @@ export type LinkedModuleId =
 
 export type AppIconVariant = 'classic_blue' | 'ocean_3d' | 'midnight_navy';
 
-export type PaperTexture = 'dotted' | 'grid' | 'lined' | 'plain';
+export type GenderOption = 'female' | 'male' | 'unspecified';
+
+export type PaperTexture =
+  | 'plain'
+  | 'dotted'
+  | 'grid'
+  | 'lined'
+  | 'cornell'
+  | 'isometric'
+  | 'grain';
+export type JournalFontFamily =
+  | 'Plus Jakarta Sans'
+  | 'Playfair Display'
+  | 'Caveat'
+  | 'Patrick Hand'
+  | 'Quicksand'
+  | 'JetBrains Mono';
 export type JournalTemplate = 'curhat' | 'gratitude' | 'todo' | 'weekly' | 'blank';
 export type WorkoutLevel = 'intense' | 'normal' | 'light' | 'rest';
 export type SelfCareLevel = 'everything' | 'hair' | 'normal' | 'skip';
@@ -122,6 +143,8 @@ export interface UserProfile {
   nickname: string;
   fullName: string;
   birthDate: string;
+  gender?: GenderOption;
+  profileCompleted?: boolean;
   mbtiType: string;
   loveLanguage: string[];
   hateLanguage?: string[];
@@ -221,7 +244,10 @@ export interface JournalPage {
   title: string;
   template: JournalTemplate;
   paperTexture: PaperTexture;
-  fontFamily: 'Caveat' | 'Patrick Hand' | 'Playfair Display' | 'Plus Jakarta Sans';
+  paperColor?: string;
+  paperPatternColor?: string;
+  paperPatternOpacity?: number;
+  fontFamily: JournalFontFamily;
   date: string; // YYYY-MM-DD
   contentText: string;
   hashtags: string[];
@@ -325,6 +351,112 @@ export interface SystemConfig {
   premiumPriceRp: number;
   globalAnnouncement: string;
   maintenanceMode: boolean;
+}
+
+export interface SpiritualChecklistItem {
+  id: string;
+  religionMode: ReligionMode;
+  label: string;
+  category: 'Wajib' | 'Sunnah' | 'Amalan' | 'Harian' | string;
+  frequency: 'daily' | 'weekly' | string;
+  isDefault?: boolean;
+  sortOrder: number;
+  deletedAt?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface SpiritualLogRecord {
+  id: string; // `${religionMode}_${YYYY-MM-DD}`
+  date: string; // YYYY-MM-DD local
+  religionMode: ReligionMode;
+  completedIds: string[];
+  completedLabels: string[];
+  totalActiveCount: number;
+  uzurMode: boolean;
+  updatedAtMs: number;
+}
+
+export type TodoPriority = 'high' | 'medium' | 'low';
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  category: string;
+  priority: TodoPriority;
+  targetDate: string; // YYYY-MM-DD local
+  targetTime?: string; // HH:MM
+  note?: string;
+  completed: boolean;
+  completedAtMs?: number;
+  deletedAt?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface TodoLogEntry {
+  id: string;
+  todoId: string;
+  title: string;
+  category: string;
+  priority: TodoPriority;
+  taskDate: string; // YYYY-MM-DD local
+  action: 'created' | 'completed' | 'reopened' | 'moved' | 'updated' | 'deleted';
+  note?: string;
+  loggedAtMs: number;
+}
+
+export interface StepLogEntry {
+  id: string; // YYYY-MM-DD local
+  date: string;
+  steps: number;
+  distanceMeters: number;
+  source: 'motion' | 'gps' | 'native' | 'manual';
+  targetSteps: number;
+  updatedAtMs: number;
+}
+
+export interface StudyPlanTopicInput {
+  id: string;
+  title: string;
+  difficulty: 'mudah' | 'sedang' | 'sulit';
+  length: 'pendek' | 'sedang' | 'panjang';
+  prerequisite?: string;
+  estimatedMinutes: number;
+  completed?: boolean;
+}
+
+export interface StudyPlanDaySession {
+  id: string;
+  date: string; // YYYY-MM-DD local
+  slotLabel: 'Pemanasan' | 'Inti' | 'Review Kilat' | 'Penutup' | 'Cadangan';
+  topicId?: string;
+  title: string;
+  durationMinutes: number;
+  breakMinutes: number;
+  completed: boolean;
+  isBufferDay?: boolean;
+  checkIn?: 'pas' | 'kepanjangan' | 'kurang_lama';
+}
+
+export interface StudyPlan {
+  id: string;
+  subjectId?: string;
+  title: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  restDays: number[]; // 0=Min..6=Sab
+  preferredTime: 'pagi' | 'siang' | 'sore' | 'malam';
+  maxSessionMinutes: number;
+  includeBufferDays: boolean;
+  loadLevel: 'Santai' | 'Pas' | 'Padat' | 'Rawan Burnout';
+  recommendedDays: number;
+  totalMinutes: number;
+  topics: StudyPlanTopicInput[];
+  sessions: StudyPlanDaySession[];
+  lazyModeDate?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface WorkspaceState {

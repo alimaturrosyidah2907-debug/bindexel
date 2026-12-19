@@ -24,6 +24,7 @@ import type {
   MoodShape,
   SavingsGoal,
   SelfCareLevel,
+  StepLogEntry,
   StudyGoal,
   TrackerLog,
   TrackerPaletteId,
@@ -37,6 +38,15 @@ import {
   toDateKey,
 } from '../utils/analytics';
 import {audioEngine} from '../utils/audio';
+import {
+  estimateStepsFromAccelMagnitude,
+  haversineDistanceMeters,
+  isNativeStepAvailable,
+  queueOfflineStepUpdate,
+  readNativeSteps,
+  startBackgroundService,
+  stopBackgroundService,
+} from '../utils/stepBridge';
 
 interface TrackersHubProps {
   workspace: WorkspaceState;
@@ -51,6 +61,8 @@ interface TrackersHubProps {
   onSetStudyGoals: (goals: StudyGoal[]) => void;
   onSoftDeleteToast: (label: string, undo: () => void) => void;
   onOpenSpiritual: () => void;
+  onOpenStudyHub?: () => void;
+  onSaveStepLog?: (entry: StepLogEntry) => void;
   onJumpToCalendarAlarm: (module: LinkedModuleId, label: string) => void;
 }
 
@@ -91,10 +103,146 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
   onSetStudyGoals,
   onSoftDeleteToast,
   onOpenSpiritual,
+  onOpenStudyHub,
+  onSaveStepLog,
   onJumpToCalendarAlarm,
 }) => {
   const liveTodayKey = todayKey || toDateKey();
   const [subTab, setSubTab] = useState<TrackerSubTab>('pixels');
+  const [motionActive, setMotionActive] = useState(false);
+  const [gpsActive, setGpsActive] = useState(false);
+  const [stepDistanceM, setStepDistanceM] = useState(0);
+  const [stepStatus, setStepStatus] = useState<
+    'manual' | 'detecting' | 'waiting_permission' | 'offline'
+  >('manual');
+  const lastAccelMagRef = React.useRef(9.8);
+  const lastPeakMsRef = React.useRef(0);
+  const lastGpsPosRef = React.useRef<{lat: number; lon: number} | null>(null);
+  const milestoneNotifiedRef = React.useRef<number>(0);
+
+  const persistSteps = (nextSteps: number, source: StepLogEntry['source'], distM = stepDistanceM) => {
+    onUpdateLog(liveTodayKey, {steps: nextSteps});
+    const entry: StepLogEntry = {
+      id: liveTodayKey,
+      date: liveTodayKey,
+      steps: nextSteps,
+      distanceMeters: Math.round(distM),
+      source,
+      targetSteps: 10000,
+      updatedAtMs: Date.now(),
+    };
+    if (navigator.onLine) {
+      onSaveStepLog?.(entry);
+    } else {
+      queueOfflineStepUpdate(entry);
+      setStepStatus('offline');
+    }
+    if (nextSteps >= 10000 && milestoneNotifiedRef.current < 10000) {
+      milestoneNotifiedRef.current = 10000;
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification('Target 10.000 Langkah Tercapai!', {
+            body: 'Luar biasa! Kamu sudah mencapai 10.000 langkah hari ini.',
+          });
+        } catch {
+          // ignore iframe block
+        }
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!motionActive) return;
+    let cancelled = false;
+    const enable = async () => {
+      if (isNativeStepAvailable()) {
+        const started = await startBackgroundService();
+        if (started && !cancelled) {
+          setStepStatus('detecting');
+          const native = await readNativeSteps(liveTodayKey);
+          if (native) persistSteps(native.steps, 'native', native.distanceMeters || 0);
+        }
+        return;
+      }
+      const dm = window.DeviceMotionEvent as unknown as {requestPermission?: () => Promise<string>};
+      if (typeof dm?.requestPermission === 'function') {
+        setStepStatus('waiting_permission');
+        try {
+          const perm = await dm.requestPermission();
+          if (perm !== 'granted') {
+            setMotionActive(false);
+            setStepStatus('manual');
+            return;
+          }
+        } catch {
+          setMotionActive(false);
+          setStepStatus('manual');
+          return;
+        }
+      }
+      if (!cancelled) setStepStatus(navigator.onLine ? 'detecting' : 'offline');
+    };
+    void enable();
+
+    const onMotion = (ev: DeviceMotionEvent) => {
+      const a = ev.accelerationIncludingGravity;
+      if (!a) return;
+      const mag = Math.sqrt((a.x || 0) ** 2 + (a.y || 0) ** 2 + (a.z || 0) ** 2);
+      const res = estimateStepsFromAccelMagnitude(
+        mag,
+        lastAccelMagRef.current,
+        lastPeakMsRef.current,
+        Date.now()
+      );
+      lastAccelMagRef.current = mag;
+      lastPeakMsRef.current = res.nextPeakMs;
+      if (res.detected) {
+        const curr = workspace.logs[liveTodayKey]?.steps || 0;
+        persistSteps(curr + 1, 'motion');
+      }
+    };
+    window.addEventListener('devicemotion', onMotion);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('devicemotion', onMotion);
+      if (isNativeStepAvailable()) void stopBackgroundService();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [motionActive, liveTodayKey]);
+
+  useEffect(() => {
+    if (!gpsActive || !navigator.geolocation) return;
+    setStepStatus(navigator.onLine ? 'detecting' : 'offline');
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const {latitude, longitude} = pos.coords;
+        if (lastGpsPosRef.current) {
+          const d = haversineDistanceMeters(
+            lastGpsPosRef.current.lat,
+            lastGpsPosRef.current.lon,
+            latitude,
+            longitude
+          );
+          if (d >= 3 && d < 120) {
+            setStepDistanceM((prev) => {
+              const nextDist = prev + d;
+              const estSteps = Math.round(d / 0.75);
+              if (estSteps > 0) {
+                const curr = workspace.logs[liveTodayKey]?.steps || 0;
+                persistSteps(curr + estSteps, 'gps', nextDist);
+              }
+              return nextDist;
+            });
+          }
+        }
+        lastGpsPosRef.current = {lat: latitude, lon: longitude};
+      },
+      () => setGpsActive(false),
+      {enableHighAccuracy: true, maximumAge: 5000}
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpsActive, liveTodayKey]);
   const [pixelMode, setPixelMode] = useState<'mood' | 'workout' | 'selfCare' | 'anxiety' | 'veggie'>('mood');
   const [moodShape, setMoodShape] = useState<MoodShape>('pumpkin');
   const [reflectionPrompt, setReflectionPrompt] = useState<string | null>(null);
@@ -1340,13 +1488,77 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
 
           {/* Step Tracker 1-31 scale 1k-20k */}
           <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-4">
-            <div>
-              <h2 className="font-patrick text-2xl font-bold inline-flex items-center gap-2">
-                <Footprints className="w-5 h-5 text-[var(--primary)]" />
-                <span>Step Tracker</span>
-              </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Grafik batang horizontal tanggal 1–31 skala 1k–20k langkah
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-patrick text-2xl font-bold inline-flex items-center gap-2">
+                  <Footprints className="w-5 h-5 text-[var(--primary)]" />
+                  <span>Step Tracker</span>
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Grafik batang horizontal tanggal 1–31 skala 1k–20k langkah
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                  stepStatus === 'detecting'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : stepStatus === 'offline'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300'
+                    : stepStatus === 'waiting_permission'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                }`}
+              >
+                {stepStatus === 'detecting'
+                  ? 'Mendeteksi Otomatis'
+                  : stepStatus === 'offline'
+                  ? 'Offline (Tersimpan Lokal)'
+                  : stepStatus === 'waiting_permission'
+                  ? 'Menunggu Izin Sensor'
+                  : 'Mode Manual'}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3 space-y-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !motionActive;
+                    setMotionActive(next);
+                    if (!next && !gpsActive) setStepStatus('manual');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg font-semibold border ${
+                    motionActive
+                      ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                      : 'bg-[var(--bg-card)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {motionActive ? 'Matikan Sensor Gerak' : 'Aktifkan Sensor Gerak'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !gpsActive;
+                    setGpsActive(next);
+                    if (!next && !motionActive) setStepStatus('manual');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg font-semibold border ${
+                    gpsActive
+                      ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                      : 'bg-[var(--bg-card)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {gpsActive ? 'Matikan GPS Jarak' : 'Aktifkan GPS (Opsional)'}
+                </button>
+                {stepDistanceM > 0 && (
+                  <span className="font-mono-num text-[var(--text-muted)]">
+                    ~{(stepDistanceM / 1000).toFixed(2)} km
+                  </span>
+                )}
+              </div>
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
+                Catatan jujur: browser web tidak dapat menghitung langkah atau GPS secara penuh saat aplikasi ditutup total. Mode latar belakang penuh aktif otomatis ketika dibungkus aplikasi Android (Capacitor). Data tetap tersimpan lokal saat offline dan otomatis tersinkron saat online.
               </p>
             </div>
 
@@ -1357,7 +1569,11 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
                 max={20000}
                 step={500}
                 value={activeLog.steps || 0}
-                onChange={(e) => onUpdateLog(selectedDate, {steps: Number(e.target.value)})}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (selectedDate === liveTodayKey) persistSteps(val, 'manual');
+                  else onUpdateLog(selectedDate, {steps: val});
+                }}
                 className="flex-1 accent-[var(--primary)]"
               />
               <span className="font-mono-num text-xs font-semibold w-24 text-right">
@@ -1470,23 +1686,34 @@ export const TrackersHub: React.FC<TrackersHubProps> = ({
               </button>
             </div>
 
-            {/* 12. Study & Career + Mini Pomodoro Timer */}
+            {/* 12. Study & Career + Mini Pomodoro Timer (Unified with Belajar Hub) */}
             <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold">12. Study &amp; Career + Mini Pomodoro</h2>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Timer selesai otomatis menambah menit &amp; mencentang target belajar
+                    Terhubung dengan menu utama <strong>Belajar</strong> — materi, kalender belajar, timer anti-drift, kuis &amp; bank soal lengkap.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={toggleAmbient}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium"
-                >
-                  {ambientOn ? <Volume2 className="w-3.5 h-3.5 text-[var(--primary)]" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  {ambientOn ? 'Hujan Aktif' : 'Suara Hujan'}
-                </button>
+                <div className="flex items-center gap-2">
+                  {onOpenStudyHub && (
+                    <button
+                      type="button"
+                      onClick={onOpenStudyHub}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Buka Ruang Belajar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleAmbient}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium"
+                  >
+                    {ambientOn ? <Volume2 className="w-3.5 h-3.5 text-[var(--primary)]" /> : <VolumeX className="w-3.5 h-3.5" />}
+                    {ambientOn ? 'Hujan Aktif' : 'Suara Hujan'}
+                  </button>
+                </div>
               </div>
 
               {/* Pomodoro Widget */}

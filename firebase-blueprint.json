@@ -357,6 +357,216 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["passwordHash", "passwordSalt", "pinHash", "pinSalt", "updatedAt"]
+    },
+    "StudySubject": {
+      "title": "StudySubject",
+      "description": "Private study subject or topic inside users/{uid}/private_data/hub/study_subjects.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 50 },
+        "color": { "type": "string", "maxLength": 24 },
+        "targetMinutesPerWeek": { "type": "number" },
+        "targetPassingScore": { "type": "number" },
+        "description": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "archived", "completed"] },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "legacyStudyGoalId": { "type": "string", "maxLength": 128 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "color", "targetMinutesPerWeek", "status", "createdAt", "updatedAt"]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Private study material with notes, mastery stage, and target/review dates.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 30000 },
+        "referenceUrl": { "type": "string", "maxLength": 500 },
+        "mastery": { "type": "string", "enum": ["not_started", "confused", "understood"] },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "reviewDate": { "type": "string", "maxLength": 20 },
+        "reviewStage": { "type": "number" },
+        "priority": { "type": "number" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "mastery", "priority", "createdAt", "updatedAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Completed study or break session record written once when finished/saved.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectNameSnapshot": { "type": "string", "maxLength": 100 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "startedAtMs": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "mode": { "type": "string", "enum": ["focus", "short_break", "long_break", "manual"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "xpAwarded": { "type": "number" },
+        "coinsAwarded": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "date", "durationMinutes", "mode", "createdAt"]
+    },
+    "StudyQuiz": {
+      "title": "StudyQuiz",
+      "description": "Question bank package with option-ID-bound answer keys and Google citations.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "sourceType": { "type": "string", "enum": ["manual", "pdf_material", "pdf_bank", "json_import"] },
+        "sourceDocTitle": { "type": "string", "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["mudah", "sedang", "sulit"] },
+        "questions": { "type": "array" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "questions", "createdAt", "updatedAt"]
+    },
+    "StudyCycle": {
+      "title": "StudyCycle",
+      "description": "Ordered cycle mode flow combining material, mini-quiz, and practice lab blocks.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "blocks": { "type": "array" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "blocks", "createdAt", "updatedAt"]
+    },
+    "StudyMistake": {
+      "title": "StudyMistake",
+      "description": "Wrong answer log with error reason classification and retry tracking.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "quizId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "prompt": { "type": "string", "maxLength": 2000 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "selectedOptionText": { "type": "string", "maxLength": 600 },
+        "correctOptionText": { "type": "string", "maxLength": 600 },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "reason": { "type": "string", "enum": ["kurang_teliti", "lupa_konsep", "salah_tafsir"] },
+        "wrongCount": { "type": "number" },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "questionId", "prompt", "reason", "resolved", "createdAt", "updatedAt"]
+    },
+    "StudyLab": {
+      "title": "StudyLab",
+      "description": "Practice lab task with checklist steps, notes, URL, and compressed screenshot.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "steps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "resultUrl": { "type": "string", "maxLength": 500 },
+        "screenshotDataUrl": { "type": "string", "maxLength": 250000 },
+        "completed": { "type": "boolean" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "steps", "createdAt", "updatedAt"]
+    },
+    "StudyCheatSheet": {
+      "title": "StudyCheatSheet",
+      "description": "Quick formula or notes cheat sheet per subject.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "content": { "type": "string", "maxLength": 30000 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "content", "createdAt", "updatedAt"]
+    },
+    "StudyDoc": {
+      "title": "StudyDoc",
+      "description": "Reference document metadata and last read page (no raw PDF stored).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "author": { "type": "string", "maxLength": 100 },
+        "referenceUrl": { "type": "string", "maxLength": 500 },
+        "totalPages": { "type": "number" },
+        "lastReadPage": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "title", "totalPages", "lastReadPage", "createdAt", "updatedAt"]
+    },
+    "StudyFlashcard": {
+      "title": "StudyFlashcard",
+      "description": "Quick memory flashcard with spaced-review tracking.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "sourceRef": { "type": "string", "maxLength": 160 },
+        "front": { "type": "string", "maxLength": 1000 },
+        "back": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "review", "known"] },
+        "reviewDate": { "type": "string", "maxLength": 20 },
+        "reviewStage": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "front", "back", "status", "createdAt", "updatedAt"]
+    },
+    "StudyAttempt": {
+      "title": "StudyAttempt",
+      "description": "Quiz or exam attempt summary for trend charts and weakness analytics.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "quizId": { "type": "string", "maxLength": 128 },
+        "quizTitle": { "type": "string", "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["practice", "exam", "mistake_drill"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "scorePercent": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "totalCount": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "topicBreakdown": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subjectId", "quizId", "mode", "scorePercent", "correctCount", "totalCount", "createdAt"]
     }
   },
   "firestore": {
@@ -415,6 +625,50 @@
     "/users/{uid}/financeBudgets/{budgetId}": {
       "schema": { "$ref": "#/entities/FinanceBudget" },
       "description": "Monthly spending budget caps per category."
+    },
+    "/users/{uid}/private_data/hub/study_subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/StudySubject" },
+      "description": "Owner-only study subjects."
+    },
+    "/users/{uid}/private_data/hub/study_materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Owner-only study materials."
+    },
+    "/users/{uid}/private_data/hub/study_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Owner-only completed study sessions."
+    },
+    "/users/{uid}/private_data/hub/study_quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/StudyQuiz" },
+      "description": "Owner-only question banks."
+    },
+    "/users/{uid}/private_data/hub/study_cycles/{cycleId}": {
+      "schema": { "$ref": "#/entities/StudyCycle" },
+      "description": "Owner-only cycle mode flows."
+    },
+    "/users/{uid}/private_data/hub/study_mistakes/{mistakeId}": {
+      "schema": { "$ref": "#/entities/StudyMistake" },
+      "description": "Owner-only wrong answer log."
+    },
+    "/users/{uid}/private_data/hub/study_labs/{labId}": {
+      "schema": { "$ref": "#/entities/StudyLab" },
+      "description": "Owner-only practice lab tasks."
+    },
+    "/users/{uid}/private_data/hub/study_cheatsheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/StudyCheatSheet" },
+      "description": "Owner-only cheat sheets."
+    },
+    "/users/{uid}/private_data/hub/study_docs/{docId}": {
+      "schema": { "$ref": "#/entities/StudyDoc" },
+      "description": "Owner-only reference doc metadata."
+    },
+    "/users/{uid}/private_data/hub/study_flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/StudyFlashcard" },
+      "description": "Owner-only flashcards."
+    },
+    "/users/{uid}/private_data/hub/study_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/StudyAttempt" },
+      "description": "Owner-only quiz attempts."
     },
     "/paymentClaims/{claimId}": {
       "schema": { "$ref": "#/entities/PaymentClaim" },

@@ -15,13 +15,16 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  CheckSquare,
   Clock,
   Coins,
   Compass,
   Eye,
   EyeOff,
   Flame,
+  GraduationCap,
   Grid2x2,
+  History,
   LogIn,
   LogOut,
   Menu,
@@ -45,7 +48,9 @@ import {BrandLogo} from './components/BrandLogo';
 import {CalendarAlarmHub} from './components/CalendarAlarmHub';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {FinanceHub} from './components/FinanceHub';
+import {HistoryHub} from './components/HistoryHub';
 import {LeaguesAndShop} from './components/LeaguesAndShop';
+import {OnboardingBiodataModal} from './components/OnboardingBiodataModal';
 import {PaywallModal} from './components/PaywallModal';
 import {OfflineIndicator} from './components/PWAComponents';
 import {QuickCaptureModal} from './components/QuickCaptureModal';
@@ -53,7 +58,49 @@ import {ScrapbookCanvas} from './components/ScrapbookCanvas';
 import {SelfDiscoveryHub} from './components/SelfDiscoveryHub';
 import {SettingsAndExtras} from './components/SettingsAndExtras';
 import {SpiritualHub} from './components/SpiritualHub';
+import {StudyHub} from './components/StudyHub';
+import {TodoHub} from './components/TodoHub';
 import {TrackersHub} from './components/TrackersHub';
+import {
+  clearLocalExtraPrivate,
+  deleteExtraDoc,
+  EMPTY_EXTRA_PRIVATE,
+  loadCloudExtraPrivate,
+  loadLocalExtraPrivate,
+  saveLocalExtraPrivate,
+  upsertExtraDoc,
+  type ExtraPrivateData,
+} from './services/extraPrivateService';
+import {FAITH_CONFIGS} from './data/spiritualData';
+import {flushOfflineStepQueue} from './utils/stepBridge';
+import {
+  buildMigratedSubjectsFromLegacyGoals,
+  clearLocalStudyHub,
+  deleteAllUserCloudData,
+  deleteStudyDoc,
+  flushStudyOfflineQueue,
+  loadCloudStudyHub,
+  loadLocalStudyHub,
+  materialToFirestorePayload,
+  saveLocalStudyHub,
+  subjectToFirestorePayload,
+  upsertStudyDoc,
+} from './services/studyService';
+import {
+  EMPTY_STUDY_HUB,
+  type StudyAttempt,
+  type StudyCheatSheet,
+  type StudyCycle,
+  type StudyDoc,
+  type StudyFlashcard,
+  type StudyHubData,
+  type StudyLab,
+  type StudyMaterial,
+  type StudyMistake,
+  type StudyQuiz,
+  type StudySession,
+  type StudySubject,
+} from './types/study';
 import {hexToDarker, hexToSoft, THEME_PRESETS} from './data/palettes';
 import {
   auth,
@@ -85,8 +132,15 @@ import type {
   LinkedModuleId,
   MainTabId,
   SavingsGoal,
+  SpiritualChecklistItem,
+  SpiritualLogRecord,
+  StepLogEntry,
   StudyGoal,
+  StudyPlan,
+  StudyPlanDaySession,
   TilawahEntry,
+  TodoItem,
+  TodoLogEntry,
   TrackerLog,
   UserProfile,
   WorkspaceState,
@@ -123,21 +177,27 @@ const NAV_ITEMS: Array<{
 }> = [
   {id: 'dashboard', label: 'Analitik', mobileLabel: 'Analitik', icon: BarChart3},
   {id: 'calendar', label: 'Kalender & Alarm', mobileLabel: 'Kalender', icon: CalendarDays},
+  {id: 'todos', label: 'To-Do List', mobileLabel: 'To-Do', icon: CheckSquare},
   {id: 'trackers', label: 'Trackers', mobileLabel: 'Tracker', icon: Grid2x2},
+  {id: 'study', label: 'Belajar', mobileLabel: 'Belajar', icon: GraduationCap},
   {id: 'finance', label: 'Keuangan', mobileLabel: 'Uang', icon: Wallet},
   {id: 'scrapbook', label: 'Scrapbook', mobileLabel: 'Jurnal', icon: BookOpen},
   {id: 'spiritual', label: 'Spiritual', mobileLabel: 'Ibadah', icon: Sparkles},
   {id: 'self_discovery', label: 'Kenali Diri', mobileLabel: 'Diriku', icon: Compass},
   {id: 'leagues_shop', label: 'Liga & Shop', mobileLabel: 'Liga', icon: Trophy},
+  {id: 'history', label: 'Riwayat', mobileLabel: 'Riwayat', icon: History},
   {id: 'settings', label: 'Pengaturan', mobileLabel: 'Atur', icon: Settings},
 ];
 
-const MOBILE_PRIMARY_IDS: MainTabId[] = ['dashboard', 'calendar', 'trackers', 'finance'];
+const MOBILE_PRIMARY_IDS: MainTabId[] = ['dashboard', 'calendar', 'trackers', 'study'];
 const MOBILE_DRAWER_IDS: MainTabId[] = [
+  'todos',
+  'finance',
   'scrapbook',
   'spiritual',
   'self_discovery',
   'leagues_shop',
+  'history',
   'settings',
 ];
 
@@ -167,6 +227,13 @@ function BindexelWorkspace() {
   const [customHexDraft, setCustomHexDraft] = useState<string>(
     () => workspace.profile.customHex || '#2563EB'
   );
+  const [studyHub, setStudyHub] = useState<StudyHubData>(() => loadLocalStudyHub());
+  const [extraPrivate, setExtraPrivate] = useState<ExtraPrivateData>(() => loadLocalExtraPrivate());
+  const [studyFocusMode, setStudyFocusMode] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('bindexel_reduced_motion') === '1';
+  });
 
   const syncTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -310,6 +377,42 @@ function BindexelWorkspace() {
     else root.classList.remove('boss-blurred');
   }, [bossBlurred]);
 
+  // Apply reduced motion toggle globally & persist locally
+  useEffect(() => {
+    const root = document.documentElement;
+    if (reducedMotion) root.classList.add('reduce-motion');
+    else root.classList.remove('reduce-motion');
+    try {
+      window.localStorage.setItem('bindexel_reduced_motion', reducedMotion ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [reducedMotion]);
+
+  // Flush offline study queue whenever connection returns
+  useEffect(() => {
+    const onOnline = () => {
+      if (authUser && authUser.uid !== 'demo-user') {
+        void flushStudyOfflineQueue(authUser.uid).then((n) => {
+          if (n > 0) showToast(`${n} perubahan belajar offline berhasil disinkronkan.`);
+        });
+        const pendingSteps = flushOfflineStepQueue();
+        pendingSteps.forEach((s) => {
+          void upsertExtraDoc(authUser.uid, 'step_logs', s.date, {
+            date: s.date,
+            steps: s.steps,
+            distanceMeters: s.distanceMeters || 0,
+            source: s.source,
+            targetSteps: s.targetSteps || 10000,
+            updatedAtMs: s.updatedAtMs,
+          });
+        });
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authUser, showToast]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -369,6 +472,29 @@ function BindexelWorkspace() {
             saveLocalWorkspace(next);
             return next;
           });
+          const migratedGoals = cloudData.studyGoals || [];
+          try {
+            const cloudStudy = await loadCloudStudyHub(user.uid);
+            const {newSubjects, initialSessions} = buildMigratedSubjectsFromLegacyGoals(migratedGoals, cloudStudy.subjects);
+            const mergedStudy: StudyHubData = {
+              ...cloudStudy,
+              subjects: [...cloudStudy.subjects, ...newSubjects],
+              sessions: [...initialSessions, ...cloudStudy.sessions],
+            };
+            setStudyHub(mergedStudy);
+            saveLocalStudyHub(mergedStudy);
+            newSubjects.forEach((s) => void upsertStudyDoc(user.uid, 'study_subjects', s.id, subjectToFirestorePayload(s)));
+            initialSessions.forEach((ses) => void upsertStudyDoc(user.uid, 'study_sessions', ses.id, {...ses}, false));
+            void flushStudyOfflineQueue(user.uid);
+          } catch (studyErr) {
+            console.warn('Study hub cloud load fallback to local:', studyErr);
+          }
+          try {
+            const cloudExtra = await loadCloudExtraPrivate(user.uid);
+            setExtraPrivate(cloudExtra);
+          } catch (extraErr) {
+            console.warn('Extra private cloud load fallback to local:', extraErr);
+          }
           unsubInbox = subscribeUserInbox(user.uid, (msgs) => {
             setWorkspace((prev) => {
               const next = {...prev, inbox: msgs};
@@ -821,6 +947,10 @@ function BindexelWorkspace() {
       lastJournalReminderStampRef.current = '';
       await signOutUser();
       clearLocalWorkspace();
+      clearLocalStudyHub();
+      clearLocalExtraPrivate();
+      setExtraPrivate({...EMPTY_EXTRA_PRIVATE});
+      setStudyHub({...EMPTY_STUDY_HUB});
       setWorkspace((prev) => ({
         ...createEmptyWorkspaceData(),
         systemConfig: prev.systemConfig,
@@ -906,19 +1036,596 @@ function BindexelWorkspace() {
 
   const ActiveTabIcon = activeNavMeta.icon;
 
+  const uidForStudy = authUser && authUser.uid !== 'demo-user' ? authUser.uid : null;
+
+  const commitStudy = (updater: (prev: StudyHubData) => StudyHubData) => {
+    setStudyHub((prev) => {
+      const next = updater(prev);
+      saveLocalStudyHub(next);
+      return next;
+    });
+  };
+
+  const handleUpsertStudySubject = (sub: StudySubject) => {
+    commitStudy((prev) => {
+      const exists = prev.subjects.some((x) => x.id === sub.id);
+      return {...prev, subjects: exists ? prev.subjects.map((x) => (x.id === sub.id ? sub : x)) : [sub, ...prev.subjects]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_subjects', sub.id, subjectToFirestorePayload(sub));
+  };
+
+  const handleSoftDeleteStudySubject = (sub: StudySubject) => {
+    const softDeleted: StudySubject = {...sub, deletedAt: new Date().toISOString(), updatedAtMs: Date.now()};
+    handleUpsertStudySubject(softDeleted);
+    showSoftDeleteToast(`Pelajaran "${sub.name}" dipindah ke Sampah`, () => {
+      const restored: StudySubject = {...sub, deletedAt: undefined, updatedAtMs: Date.now()};
+      handleUpsertStudySubject(restored);
+    });
+  };
+
+  const handleRestoreStudySubject = (sub: StudySubject) => {
+    handleUpsertStudySubject({...sub, deletedAt: undefined, updatedAtMs: Date.now()});
+    showToast(`Pelajaran "${sub.name}" dipulihkan.`);
+  };
+
+  const handleHardDeleteStudySubject = (id: string) => {
+    commitStudy((prev) => ({...prev, subjects: prev.subjects.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_subjects', id);
+    showToast('Pelajaran dihapus permanen.');
+  };
+
+  const handleUpsertStudyMaterial = (mat: StudyMaterial) => {
+    commitStudy((prev) => {
+      const exists = prev.materials.some((x) => x.id === mat.id);
+      return {...prev, materials: exists ? prev.materials.map((x) => (x.id === mat.id ? mat : x)) : [mat, ...prev.materials]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_materials', mat.id, materialToFirestorePayload(mat));
+  };
+
+  const handleDeleteStudyMaterial = (id: string) => {
+    commitStudy((prev) => ({...prev, materials: prev.materials.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_materials', id);
+  };
+
+  const handleSaveStudySession = (ses: StudySession) => {
+    commitStudy((prev) => ({...prev, sessions: [ses, ...prev.sessions]}));
+    void upsertStudyDoc(uidForStudy, 'study_sessions', ses.id, {...ses}, false);
+    if (ses.xpAwarded > 0 || ses.coinsAwarded > 0) {
+      const todayKey = toDateKey();
+      commitWorkspace((prev) => {
+        const nextStreak = prev.profile.lastActiveDate === todayKey ? prev.profile.streakCount : prev.profile.streakCount + 1;
+        return {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            weeklyXP: prev.profile.weeklyXP + ses.xpAwarded,
+            sparkCoins: prev.profile.sparkCoins + ses.coinsAwarded,
+            streakCount: nextStreak,
+            longestStreak: Math.max(prev.profile.longestStreak, nextStreak),
+            lastActiveDate: todayKey,
+            lastRewardDate: todayKey,
+          },
+        };
+      });
+    }
+  };
+
+  const handleUpsertStudyQuiz = (qz: StudyQuiz) => {
+    commitStudy((prev) => {
+      const exists = prev.quizzes.some((x) => x.id === qz.id);
+      return {...prev, quizzes: exists ? prev.quizzes.map((x) => (x.id === qz.id ? qz : x)) : [qz, ...prev.quizzes]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_quizzes', qz.id, {
+      subjectId: qz.subjectId,
+      title: qz.title,
+      sourceType: qz.sourceType,
+      sourceDocTitle: qz.sourceDocTitle,
+      difficulty: qz.difficulty,
+      questions: qz.questions,
+      updatedAtMs: qz.updatedAtMs,
+    });
+  };
+
+  const handleDeleteStudyQuiz = (id: string) => {
+    commitStudy((prev) => ({...prev, quizzes: prev.quizzes.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_quizzes', id);
+  };
+
+  const handleSaveStudyAttempt = (att: StudyAttempt) => {
+    commitStudy((prev) => ({...prev, attempts: [att, ...prev.attempts]}));
+    void upsertStudyDoc(uidForStudy, 'study_attempts', att.id, {...att}, false);
+  };
+
+  const handleUpsertStudyCycle = (c: StudyCycle) => {
+    commitStudy((prev) => {
+      const exists = prev.cycles.some((x) => x.id === c.id);
+      return {...prev, cycles: exists ? prev.cycles.map((x) => (x.id === c.id ? c : x)) : [c, ...prev.cycles]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_cycles', c.id, {subjectId: c.subjectId, title: c.title, blocks: c.blocks, updatedAtMs: c.updatedAtMs});
+  };
+
+  const handleDeleteStudyCycle = (id: string) => {
+    commitStudy((prev) => ({...prev, cycles: prev.cycles.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_cycles', id);
+  };
+
+  const handleUpsertStudyMistake = (m: StudyMistake) => {
+    commitStudy((prev) => {
+      const exists = prev.mistakes.some((x) => x.id === m.id);
+      return {...prev, mistakes: exists ? prev.mistakes.map((x) => (x.id === m.id ? m : x)) : [m, ...prev.mistakes]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_mistakes', m.id, {
+      subjectId: m.subjectId,
+      quizId: m.quizId,
+      questionId: m.questionId,
+      prompt: m.prompt,
+      topic: m.topic,
+      selectedOptionText: m.selectedOptionText,
+      correctOptionText: m.correctOptionText,
+      explanation: m.explanation,
+      reason: m.reason,
+      wrongCount: m.wrongCount,
+      resolved: m.resolved,
+    });
+  };
+
+  const handleRecordStudyMistakes = (items: StudyMistake[]) => {
+    items.forEach((m) => handleUpsertStudyMistake(m));
+  };
+
+  const handleDeleteStudyMistake = (id: string) => {
+    commitStudy((prev) => ({...prev, mistakes: prev.mistakes.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_mistakes', id);
+  };
+
+  const handleUpsertStudyLab = (l: StudyLab) => {
+    commitStudy((prev) => {
+      const exists = prev.labs.some((x) => x.id === l.id);
+      return {...prev, labs: exists ? prev.labs.map((x) => (x.id === l.id ? l : x)) : [l, ...prev.labs]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_labs', l.id, {
+      subjectId: l.subjectId,
+      title: l.title,
+      description: l.description,
+      steps: l.steps,
+      notes: l.notes,
+      resultUrl: l.resultUrl,
+      screenshotDataUrl: l.screenshotDataUrl,
+      completed: l.completed,
+      updatedAtMs: l.updatedAtMs,
+    });
+  };
+
+  const handleDeleteStudyLab = (id: string) => {
+    commitStudy((prev) => ({...prev, labs: prev.labs.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_labs', id);
+  };
+
+  const handleUpsertStudyCheatSheet = (cs: StudyCheatSheet) => {
+    commitStudy((prev) => {
+      const exists = prev.cheatSheets.some((x) => x.id === cs.id);
+      return {...prev, cheatSheets: exists ? prev.cheatSheets.map((x) => (x.id === cs.id ? cs : x)) : [cs, ...prev.cheatSheets]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_cheatsheets', cs.id, {subjectId: cs.subjectId, title: cs.title, content: cs.content, updatedAtMs: cs.updatedAtMs});
+  };
+
+  const handleDeleteStudyCheatSheet = (id: string) => {
+    commitStudy((prev) => ({...prev, cheatSheets: prev.cheatSheets.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_cheatsheets', id);
+  };
+
+  const handleUpsertStudyDoc = (d: StudyDoc) => {
+    commitStudy((prev) => {
+      const exists = prev.docs.some((x) => x.id === d.id);
+      return {...prev, docs: exists ? prev.docs.map((x) => (x.id === d.id ? d : x)) : [d, ...prev.docs]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_docs', d.id, {
+      subjectId: d.subjectId,
+      title: d.title,
+      author: d.author,
+      referenceUrl: d.referenceUrl,
+      totalPages: d.totalPages,
+      lastReadPage: d.lastReadPage,
+      note: d.note,
+    });
+  };
+
+  const handleDeleteStudyDoc = (id: string) => {
+    commitStudy((prev) => ({...prev, docs: prev.docs.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_docs', id);
+  };
+
+  const handleUpsertStudyFlashcard = (fc: StudyFlashcard) => {
+    commitStudy((prev) => {
+      const exists = prev.flashcards.some((x) => x.id === fc.id);
+      return {...prev, flashcards: exists ? prev.flashcards.map((x) => (x.id === fc.id ? fc : x)) : [fc, ...prev.flashcards]};
+    });
+    void upsertStudyDoc(uidForStudy, 'study_flashcards', fc.id, {
+      subjectId: fc.subjectId,
+      sourceRef: fc.sourceRef,
+      front: fc.front,
+      back: fc.back,
+      status: fc.status,
+      reviewDate: fc.reviewDate,
+      reviewStage: fc.reviewStage,
+    });
+  };
+
+  const handleDeleteStudyFlashcard = (id: string) => {
+    commitStudy((prev) => ({...prev, flashcards: prev.flashcards.filter((x) => x.id !== id)}));
+    void deleteStudyDoc(uidForStudy, 'study_flashcards', id);
+  };
+
+  const commitExtra = (updater: (prev: ExtraPrivateData) => ExtraPrivateData) => {
+    setExtraPrivate((prev) => {
+      const next = updater(prev);
+      saveLocalExtraPrivate(next);
+      return next;
+    });
+  };
+
+  const handleUpsertSpiritualItem = (item: SpiritualChecklistItem) => {
+    const exists = extraPrivate.spiritualItems.some((x) => x.id === item.id);
+    commitExtra((prev) => ({
+      ...prev,
+      spiritualItems: exists
+        ? prev.spiritualItems.map((x) => (x.id === item.id ? item : x))
+        : [...prev.spiritualItems, item],
+    }));
+    if (uidForStudy) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'spiritual_checklist_items',
+        item.id,
+        {
+          religionMode: item.religionMode,
+          label: item.label,
+          category: item.category,
+          frequency: item.frequency,
+          isDefault: Boolean(item.isDefault),
+          sortOrder: item.sortOrder,
+          deletedAt: item.deletedAt,
+        },
+        {isUpdate: exists}
+      );
+    }
+  };
+
+  const handleDeleteSpiritualItem = (itemId: string) => {
+    const existing = extraPrivate.spiritualItems.find((x) => x.id === itemId);
+    const delAt = new Date().toISOString();
+    commitExtra((prev) => ({
+      ...prev,
+      spiritualItems: prev.spiritualItems.map((x) =>
+        x.id === itemId ? {...x, deletedAt: delAt, updatedAtMs: Date.now()} : x
+      ),
+    }));
+    if (uidForStudy && existing) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'spiritual_checklist_items',
+        itemId,
+        {
+          religionMode: existing.religionMode,
+          label: existing.label,
+          category: existing.category,
+          frequency: existing.frequency,
+          isDefault: Boolean(existing.isDefault),
+          sortOrder: existing.sortOrder,
+          deletedAt: delAt,
+        },
+        {isUpdate: true}
+      );
+    }
+  };
+
+  const handleRestoreDefaultSpiritual = () => {
+    const mode = workspace.profile.religionMode || 'islam';
+    const faith = FAITH_CONFIGS[mode];
+    const now = Date.now();
+    const seeded: SpiritualChecklistItem[] = faith.dailyItems.map((f, idx) => ({
+      id: `${mode}_reg_${f.id}`,
+      religionMode: mode,
+      label: f.label,
+      category: f.category,
+      frequency: 'daily',
+      isDefault: true,
+      sortOrder: idx,
+      createdAtMs: now,
+      updatedAtMs: now,
+    }));
+    if (mode === 'islam' && faith.uzurItems) {
+      faith.uzurItems.forEach((f, idx) => {
+        seeded.push({
+          id: `${mode}_uzur_${f.id}`,
+          religionMode: mode,
+          label: f.label,
+          category: f.category,
+          frequency: 'uzur',
+          isDefault: true,
+          sortOrder: idx,
+          createdAtMs: now,
+          updatedAtMs: now,
+        });
+      });
+    }
+    commitExtra((prev) => ({
+      ...prev,
+      spiritualItems: [
+        ...prev.spiritualItems.filter((x) => x.religionMode !== mode),
+        ...seeded,
+      ],
+    }));
+    if (uidForStudy) {
+      seeded.forEach((it) =>
+        void upsertExtraDoc(uidForStudy, 'spiritual_checklist_items', it.id, {
+          religionMode: it.religionMode,
+          label: it.label,
+          category: it.category,
+          frequency: it.frequency,
+          isDefault: true,
+          sortOrder: it.sortOrder,
+        })
+      );
+    }
+  };
+
+  const handleSaveSpiritualLog = (record: SpiritualLogRecord) => {
+    commitExtra((prev) => {
+      const exists = prev.spiritualLogs.some((x) => x.id === record.id);
+      return {
+        ...prev,
+        spiritualLogs: exists
+          ? prev.spiritualLogs.map((x) => (x.id === record.id ? record : x))
+          : [record, ...prev.spiritualLogs],
+      };
+    });
+    if (uidForStudy) {
+      void upsertExtraDoc(uidForStudy, 'spiritual_logs', record.id, {
+        date: record.date,
+        religionMode: record.religionMode,
+        completedIds: record.completedIds,
+        completedLabels: record.completedLabels,
+        totalActiveCount: record.totalActiveCount,
+        uzurMode: record.uzurMode,
+        updatedAtMs: record.updatedAtMs,
+      }, {hasCreatedAt: false});
+    }
+  };
+
+  const handleUpsertTodo = (item: TodoItem) => {
+    const exists = extraPrivate.todos.some((x) => x.id === item.id);
+    commitExtra((prev) => ({
+      ...prev,
+      todos: exists ? prev.todos.map((x) => (x.id === item.id ? item : x)) : [item, ...prev.todos],
+    }));
+    if (uidForStudy) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'todos',
+        item.id,
+        {
+          title: item.title,
+          category: item.category,
+          priority: item.priority,
+          targetDate: item.targetDate,
+          targetTime: item.targetTime,
+          note: item.note,
+          completed: item.completed,
+          completedAtMs: item.completedAtMs,
+          deletedAt: item.deletedAt,
+        },
+        {isUpdate: exists}
+      );
+    }
+  };
+
+  const handleDeleteTodo = (id: string) => {
+    const existing = extraPrivate.todos.find((x) => x.id === id);
+    const delAt = new Date().toISOString();
+    commitExtra((prev) => ({
+      ...prev,
+      todos: prev.todos.map((x) =>
+        x.id === id ? {...x, deletedAt: delAt, updatedAtMs: Date.now()} : x
+      ),
+    }));
+    if (uidForStudy && existing) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'todos',
+        id,
+        {
+          title: existing.title,
+          category: existing.category,
+          priority: existing.priority,
+          targetDate: existing.targetDate,
+          targetTime: existing.targetTime,
+          note: existing.note,
+          completed: existing.completed,
+          completedAtMs: existing.completedAtMs,
+          deletedAt: delAt,
+        },
+        {isUpdate: true}
+      );
+    }
+  };
+
+  const handleAppendTodoLog = (log: TodoLogEntry) => {
+    commitExtra((prev) => ({...prev, todoLogs: [log, ...prev.todoLogs]}));
+    if (uidForStudy) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'todo_logs',
+        log.id,
+        {
+          todoId: log.todoId,
+          title: log.title,
+          category: log.category,
+          priority: log.priority,
+          taskDate: log.taskDate,
+          action: log.action,
+          note: log.note,
+          loggedAtMs: log.loggedAtMs,
+        },
+        {hasCreatedAt: true}
+      );
+    }
+  };
+
+  const handleSaveStepLog = (entry: StepLogEntry) => {
+    commitExtra((prev) => {
+      const exists = prev.stepLogs.some((x) => x.id === entry.id);
+      return {
+        ...prev,
+        stepLogs: exists
+          ? prev.stepLogs.map((x) => (x.id === entry.id ? entry : x))
+          : [entry, ...prev.stepLogs],
+      };
+    });
+    if (uidForStudy) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'step_logs',
+        entry.id,
+        {
+          date: entry.date,
+          steps: entry.steps,
+          distanceMeters: entry.distanceMeters,
+          source: entry.source,
+          targetSteps: entry.targetSteps,
+          updatedAtMs: entry.updatedAtMs,
+        },
+        {hasCreatedAt: false}
+      );
+    }
+  };
+
+  const handleSaveStudyPlan = (plan: StudyPlan) => {
+    const exists = extraPrivate.studyPlans.some((x) => x.id === plan.id);
+    commitExtra((prev) => ({
+      ...prev,
+      studyPlans: exists
+        ? prev.studyPlans.map((x) => (x.id === plan.id ? plan : x))
+        : [plan, ...prev.studyPlans],
+    }));
+    if (uidForStudy) {
+      void upsertExtraDoc(
+        uidForStudy,
+        'study_plans',
+        plan.id,
+        {
+          subjectId: plan.subjectId,
+          title: plan.title,
+          startDate: plan.startDate,
+          endDate: plan.endDate,
+          restDays: plan.restDays,
+          preferredTime: plan.preferredTime,
+          maxSessionMinutes: plan.maxSessionMinutes,
+          includeBufferDays: plan.includeBufferDays,
+          loadLevel: plan.loadLevel,
+          recommendedDays: plan.recommendedDays,
+          totalMinutes: plan.totalMinutes,
+          topics: plan.topics,
+          sessions: plan.sessions,
+          lazyModeDate: plan.lazyModeDate,
+        },
+        {isUpdate: exists}
+      );
+    }
+  };
+
+  const handleDeleteStudyPlan = (planId: string) => {
+    commitExtra((prev) => ({
+      ...prev,
+      studyPlans: prev.studyPlans.filter((x) => x.id !== planId),
+    }));
+    if (uidForStudy) {
+      void deleteExtraDoc(uidForStudy, 'study_plans', planId);
+    }
+    showToast('Rencana belajar dihapus.');
+  };
+
+  const handlePushStudyToCalendar = (sessions: StudyPlanDaySession[]) => {
+    if (sessions.length === 0) return;
+    const newEvents: CalendarEvent[] = sessions.slice(0, 20).map((s) => ({
+      id: `ev_sp_${s.id}`,
+      title: `[Belajar] ${s.title}`,
+      date: s.date,
+      time: '19:30',
+      category: 'study',
+      note: `Slot: ${s.slotLabel} · Durasi ${s.durationMinutes} menit`,
+      linkedModule: 'study',
+      completed: s.completed,
+      createdAtMs: Date.now(),
+    }));
+    handleSetCalendarEvents([...newEvents, ...workspace.calendarEvents]);
+    showToast(`${newEvents.length} sesi belajar ditambahkan ke Kalender.`);
+  };
+
+  const handlePushStudyToTodos = (sessions: StudyPlanDaySession[]) => {
+    if (sessions.length === 0) {
+      showToast('Tidak ada sesi belajar aktif untuk hari ini.');
+      return;
+    }
+    sessions.forEach((s) => {
+      handleUpsertTodo({
+        id: `todo_sp_${s.id}`,
+        targetDate: s.date,
+        title: `[Belajar] ${s.title}`,
+        category: 'Belajar',
+        priority: s.slotLabel === 'Inti' ? 'high' : 'medium',
+        note: `${s.durationMinutes} menit (${s.slotLabel})`,
+        completed: false,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      });
+    });
+    showToast(`${sessions.length} sesi belajar ditambahkan ke To-Do List.`);
+  };
+
+  const handleRestorePersonalBackup = (restoredWorkspace: WorkspaceState, restoredStudy: StudyHubData) => {
+    commitWorkspace(() => restoredWorkspace);
+    commitStudy(() => restoredStudy);
+    if (uidForStudy) {
+      restoredStudy.subjects.forEach((s) => void upsertStudyDoc(uidForStudy, 'study_subjects', s.id, subjectToFirestorePayload(s)));
+      restoredStudy.materials.forEach((m) => void upsertStudyDoc(uidForStudy, 'study_materials', m.id, materialToFirestorePayload(m)));
+    }
+  };
+
+  const handleDeleteAccountForever = async () => {
+    if (uidForStudy) {
+      await deleteAllUserCloudData(uidForStudy);
+      try {
+        await authUser?.delete();
+      } catch {
+        // Ignore requires-recent-login gracefully after wiping Firestore docs
+      }
+      await signOutUser().catch(() => {});
+    }
+    clearLocalWorkspace();
+    clearLocalStudyHub();
+    clearLocalExtraPrivate();
+    setExtraPrivate({...EMPTY_EXTRA_PRIVATE});
+    setStudyHub({...EMPTY_STUDY_HUB});
+    setWorkspace((prev) => ({...createEmptyWorkspaceData(), systemConfig: prev.systemConfig}));
+    showToast('Akun dan seluruh data berhasil dihapus permanen.');
+  };
+
   return (
     <div className="relative min-h-screen flex text-[var(--text-main)]">
-      {/* Live Theme-Reactive Three.js Ambient Background */}
-      <BindexelThreeBg
-        primaryHex={activeThemeColors.primary}
-        accentHex={activeThemeColors.accent}
-        darkMode={workspace.profile.darkMode}
-      />
+      {/* Live Theme-Reactive Three.js Ambient Background (unmounted in reduced motion mode) */}
+      {!reducedMotion && (
+        <BindexelThreeBg
+          primaryHex={activeThemeColors.primary}
+          accentHex={activeThemeColors.accent}
+          darkMode={workspace.profile.darkMode}
+        />
+      )}
 
       {/* Desktop / Laptop / iPad Landscape Floating Glass Binder Sidebar */}
       <aside
         aria-label="Sidebar Navigasi Bindexel"
-        className={`relative z-10 hidden lg:flex flex-col shrink-0 sticky top-3 m-3 mr-0 h-[calc(100vh-1.5rem)] rounded-3xl bindexel-dock overflow-hidden transition-all duration-200 ${
+        className={`relative z-10 ${studyFocusMode ? 'hidden' : 'hidden lg:flex'} flex-col shrink-0 sticky top-3 m-3 mr-0 h-[calc(100vh-1.5rem)] rounded-3xl bindexel-dock overflow-hidden transition-all duration-200 ${
           sidebarCollapsed ? 'w-[78px]' : 'w-64'
         }`}
       >
@@ -1530,6 +2237,18 @@ function BindexelWorkspace() {
                 />
               )}
 
+              {activeTab === 'todos' && (
+                <TodoHub
+                  selectedDate={selectedDate}
+                  todos={extraPrivate.todos}
+                  onUpsertTodo={handleUpsertTodo}
+                  onDeleteTodo={handleDeleteTodo}
+                  onAppendTodoLog={handleAppendTodoLog}
+                  onSoftDeleteToast={showSoftDeleteToast}
+                  onNotify={showToast}
+                />
+              )}
+
               {activeTab === 'trackers' && (
                 <TrackersHub
                   workspace={workspace}
@@ -1544,7 +2263,50 @@ function BindexelWorkspace() {
                   onSetStudyGoals={handleSetStudyGoals}
                   onSoftDeleteToast={showSoftDeleteToast}
                   onOpenSpiritual={() => selectTab('spiritual')}
+                  onOpenStudyHub={() => selectTab('study')}
+                  onSaveStepLog={handleSaveStepLog}
                   onJumpToCalendarAlarm={handleJumpToCalendarAlarm}
+                />
+              )}
+
+              {activeTab === 'study' && (
+                <StudyHub
+                  profile={workspace.profile}
+                  data={studyHub}
+                  onUpsertSubject={handleUpsertStudySubject}
+                  onSoftDeleteSubject={handleSoftDeleteStudySubject}
+                  onRestoreSubject={handleRestoreStudySubject}
+                  onHardDeleteSubject={handleHardDeleteStudySubject}
+                  onUpsertMaterial={handleUpsertStudyMaterial}
+                  onDeleteMaterial={handleDeleteStudyMaterial}
+                  onSaveSession={handleSaveStudySession}
+                  onUpsertQuiz={handleUpsertStudyQuiz}
+                  onDeleteQuiz={handleDeleteStudyQuiz}
+                  onSaveAttempt={handleSaveStudyAttempt}
+                  onUpsertCycle={handleUpsertStudyCycle}
+                  onDeleteCycle={handleDeleteStudyCycle}
+                  onUpsertMistake={handleUpsertStudyMistake}
+                  onDeleteMistake={handleDeleteStudyMistake}
+                  onRecordMistakes={handleRecordStudyMistakes}
+                  onUpsertLab={handleUpsertStudyLab}
+                  onDeleteLab={handleDeleteStudyLab}
+                  onUpsertCheatSheet={handleUpsertStudyCheatSheet}
+                  onDeleteCheatSheet={handleDeleteStudyCheatSheet}
+                  onUpsertDoc={handleUpsertStudyDoc}
+                  onDeleteDoc={handleDeleteStudyDoc}
+                  onUpsertFlashcard={handleUpsertStudyFlashcard}
+                  onDeleteFlashcard={handleDeleteStudyFlashcard}
+                  onFocusModeChange={setStudyFocusMode}
+                  onNotify={showToast}
+                  studyPlans={extraPrivate.studyPlans}
+                  onSaveStudyPlan={handleSaveStudyPlan}
+                  onDeleteStudyPlan={handleDeleteStudyPlan}
+                  onPushStudyToCalendar={handlePushStudyToCalendar}
+                  onPushStudyToTodos={handlePushStudyToTodos}
+                  onRequestUpgrade={(reason) => {
+                    showToast(reason);
+                    selectTab('leagues_shop');
+                  }}
                 />
               )}
 
@@ -1566,6 +2328,7 @@ function BindexelWorkspace() {
                   onSetPages={handleSetPages}
                   onUpdateProfile={handleUpdateProfile}
                   onSoftDeleteToast={showSoftDeleteToast}
+                  onNotify={showToast}
                 />
               )}
 
@@ -1573,10 +2336,15 @@ function BindexelWorkspace() {
                 <SpiritualHub
                   workspace={workspace}
                   selectedDate={selectedDate}
-                  onUpdateProfile={handleUpdateProfile}
+                  checklistItems={extraPrivate.spiritualItems}
+                  onUpsertChecklistItem={handleUpsertSpiritualItem}
+                  onDeleteChecklistItem={handleDeleteSpiritualItem}
+                  onRestoreDefaultChecklist={handleRestoreDefaultSpiritual}
+                  onSaveSpiritualLog={handleSaveSpiritualLog}
                   onUpdateLog={handleUpdateLog}
                   onSetCustomRituals={handleSetCustomRituals}
                   onSetTilawahEntries={handleSetTilawahEntries}
+                  onSoftDeleteToast={showSoftDeleteToast}
                   onNotify={showToast}
                   onJumpToCalendarAlarm={handleJumpToCalendarAlarm}
                 />
@@ -1601,11 +2369,24 @@ function BindexelWorkspace() {
                 />
               )}
 
+              {activeTab === 'history' && (
+                <HistoryHub
+                  workspace={workspace}
+                  studyHub={studyHub}
+                  todoLogs={extraPrivate.todoLogs}
+                  spiritualLogs={extraPrivate.spiritualLogs}
+                  stepLogs={extraPrivate.stepLogs}
+                />
+              )}
+
               {activeTab === 'settings' && (
                 <SettingsAndExtras
                   workspace={workspace}
+                  studyHub={studyHub}
                   authEmail={authUser?.email || null}
                   isCloudSignedIn={Boolean(authUser)}
+                  reducedMotion={reducedMotion}
+                  onToggleReducedMotion={setReducedMotion}
                   onGoogleSignIn={() => void handleGoogleSignIn()}
                   onGoogleSignOut={() => setLogoutConfirmOpen(true)}
                   onUpdateProfile={handleUpdateProfile}
@@ -1613,6 +2394,8 @@ function BindexelWorkspace() {
                   onDeleteInboxMsg={handleDeleteInboxMsg}
                   onClearInbox={handleClearInbox}
                   onResetWorkspace={handleResetWorkspace}
+                  onRestoreBackup={handleRestorePersonalBackup}
+                  onDeleteAccountForever={handleDeleteAccountForever}
                   onNotify={showToast}
                 />
               )}
@@ -2007,6 +2790,17 @@ function BindexelWorkspace() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* First-login Biodata Onboarding Modal */}
+      {authUser && workspace.profile.profileCompleted !== true && !workspace.profile.blocked && (
+        <OnboardingBiodataModal
+          profile={workspace.profile}
+          onComplete={(patch) => {
+            handleUpdateProfile(patch);
+            showToast('Biodata tersimpan! Selamat datang di Bindexel.');
+          }}
+        />
       )}
 
       {/* 7-Day Free Trial Expired Paywall */}

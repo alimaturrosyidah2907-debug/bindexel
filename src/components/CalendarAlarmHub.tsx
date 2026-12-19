@@ -62,7 +62,9 @@ const MONTH_NAMES_ID = [
 const MODULE_LABELS: Record<LinkedModuleId, string> = {
   dashboard: 'Dashboard Analitik',
   calendar: 'Kalender & Alarm',
+  todos: 'To-Do List',
   trackers: 'Trackers & Habit',
+  study: 'Ruang Belajar',
   finance: 'Manajemen Keuangan',
   scrapbook: 'Scrapbook Jurnal',
   spiritual: 'Ibadah & Spiritual',
