@@ -401,6 +401,33 @@ export function parseImportedQuizJson(
     const prompt = typeof q.prompt === 'string' ? q.prompt.trim() : '';
     if (!prompt) continue;
 
+    const isChecklist = q.kind === 'checklist';
+    const rawChecklist = Array.isArray(q.checklistHint)
+      ? q.checklistHint
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [];
+
+    if (isChecklist) {
+      questions.push({
+        id: typeof q.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(q.id) ? q.id : `q_${i + 1}`,
+        prompt: prompt.slice(0, 2000),
+        topic: typeof q.topic === 'string' && q.topic.trim() ? q.topic.trim().slice(0, 120) : 'Praktek',
+        options: [],
+        correctOptionId: '',
+        explanation: typeof q.explanation === 'string' ? q.explanation.trim().slice(0, 2000) : '',
+        pdfPageRef: typeof q.pdfPageRef === 'string' ? q.pdfPageRef.trim().slice(0, 40) : undefined,
+        verifyBadge: q.verifyBadge === 'cocok_pdf' || q.verifyBadge === 'didukung_google' || q.verifyBadge === 'perlu_dicek' ? q.verifyBadge : 'manual',
+        conflictNote: typeof q.conflictNote === 'string' ? q.conflictNote.trim().slice(0, 300) : undefined,
+        citations: [],
+        difficulty: q.difficulty === 'mudah' || q.difficulty === 'sulit' ? q.difficulty : 'sedang',
+        kind: 'checklist',
+        checklistHint: rawChecklist.length > 0 ? rawChecklist : [prompt.slice(0, 200)],
+      });
+      continue;
+    }
+
     const rawOptions = Array.isArray(q.options) ? q.options : [];
     const options = rawOptions
       .map((o, idx) => {
@@ -451,7 +478,7 @@ export function parseImportedQuizJson(
   }
 
   if (questions.length === 0) {
-    return {ok: false, error: 'Tidak ada soal pilihan ganda valid yang ditemukan (tiap soal butuh teks & minimal 2 opsi).'};
+    return {ok: false, error: 'Tidak ada soal pilihan ganda atau checklist praktek valid yang ditemukan.'};
   }
 
   const diff = obj.difficulty === 'mudah' || obj.difficulty === 'sulit' ? obj.difficulty : 'sedang';

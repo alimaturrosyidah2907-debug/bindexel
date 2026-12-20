@@ -1,7 +1,7 @@
 import {GoogleGenAI} from '@google/genai';
 
 /**
- * Serverless API template for PDF / Material Text -> Auto Quiz Generator.
+ * Serverless API handler for PDF / Material Text -> Auto Quiz Generator (A-E + Google Search grounding).
  *
  * Security & Cost Guardrails:
  * - Reads GEMINI_API_KEY strictly from server-side environment variables.
@@ -14,6 +14,7 @@ import {GoogleGenAI} from '@google/genai';
  * Required Env Vars on Serverless Host (Vercel / Cloud Run / Node):
  *   GEMINI_API_KEY       — Google AI API key (server-side only)
  *   FIREBASE_WEB_API_KEY — Public Firebase Web API key (for Identity Toolkit token lookup)
+ *   ALLOWED_ORIGIN       — Optional CORS origin (e.g., https://username.github.io)
  */
 
 interface ReqLike {
@@ -25,6 +26,8 @@ interface ReqLike {
 interface ResLike {
   status: (code: number) => ResLike;
   json: (payload: unknown) => unknown;
+  setHeader?: (name: string, value: string) => void;
+  end?: () => void;
 }
 
 interface GenerateQuizBody {
@@ -47,7 +50,7 @@ const MAX_QUESTIONS = 30;
 const REQUEST_TIMEOUT_MS = 45_000;
 const DAILY_USER_QUOTA = 15;
 
-// Simple in-memory per-instance quota tracker (replace with Redis/Firestore for multi-instance prod)
+// Simple in-memory per-instance quota tracker
 const quotaMap = new Map<string, {day: string; count: number}>();
 
 function getUtcDayKey(): string {
@@ -69,12 +72,15 @@ function checkAndIncrementQuota(uid: string): boolean {
   return true;
 }
 
-async function verifyFirebaseIdToken(authHeader: string | undefined): Promise<{uid: string; email?: string} | null> {
+async function verifyFirebaseIdToken(
+  authHeader: string | undefined,
+  fallbackFirebaseApiKey?: string,
+): Promise<{uid: string; email?: string} | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const idToken = authHeader.slice(7).trim();
   if (!idToken || idToken.length > 4096) return null;
 
-  const firebaseApiKey = process.env.FIREBASE_WEB_API_KEY;
+  const firebaseApiKey = process.env.FIREBASE_WEB_API_KEY || fallbackFirebaseApiKey;
   if (!firebaseApiKey) return null;
 
   const resp = await fetch(
@@ -86,13 +92,15 @@ async function verifyFirebaseIdToken(authHeader: string | undefined): Promise<{u
     },
   );
   if (!resp.ok) return null;
-  const json = (await resp.json()) as {users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>};
+  const json = (await resp.json()) as {
+    users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>;
+  };
   const user = json.users?.[0];
   if (!user?.localId || user.emailVerified === false) return null;
   return {uid: user.localId, email: user.email};
 }
 
-function extractJsonArrayOrObject(rawText: string): unknown {
+function extractJsonObject(rawText: string): unknown {
   const fenced = rawText.match(/```json\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : rawText.trim();
   try {
@@ -107,7 +115,22 @@ function extractJsonArrayOrObject(rawText: string): unknown {
   }
 }
 
-export default async function handler(req: ReqLike, res: ResLike) {
+export async function handleGenerateQuiz(
+  req: ReqLike,
+  res: ResLike,
+  fallbackFirebaseApiKey?: string,
+) {
+  const allowedOrigin = process.env.ALLOWED_ORIGIN || '*';
+  res.setHeader?.('Access-Control-Allow-Origin', allowedOrigin);
+  res.setHeader?.('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader?.('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204);
+    res.end?.();
+    return;
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({error: 'Metode tidak didukung. Gunakan POST.'});
   }
@@ -115,15 +138,18 @@ export default async function handler(req: ReqLike, res: ResLike) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(503).json({
-      error: 'Layanan generator belum dikonfigurasi di server. Gunakan fitur Import JSON Manual untuk saat ini.',
+      error:
+        'Layanan generator belum dikonfigurasi di server. Pastikan secret GEMINI_API_KEY sudah aktif atau gunakan Import JSON Manual.',
     });
   }
 
   const rawAuth = req.headers.authorization;
   const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
-  const user = await verifyFirebaseIdToken(authHeader);
+  const user = await verifyFirebaseIdToken(authHeader, fallbackFirebaseApiKey);
   if (!user) {
-    return res.status(401).json({error: 'Autentikasi akun diperlukan untuk membuat soal.'});
+    return res.status(401).json({
+      error: 'Masuk dengan akun Google terlebih dahulu untuk membuat soal otomatis.',
+    });
   }
 
   if (!checkAndIncrementQuota(user.uid)) {
@@ -136,7 +162,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
   const extractedText = String(body.extractedText || '').replace(/\s+/g, ' ').trim();
   if (extractedText.length < MIN_TEXT_CHARS) {
     return res.status(422).json({
-      error: 'Teks terlalu sedikit atau file PDF tampak berupa hasil scan/gambar. Unggah PDF berbasis teks atau tempel teks materi secara manual.',
+      error:
+        'Teks terlalu sedikit atau file PDF tampak berupa hasil scan/gambar. Unggah PDF berbasis teks atau tempel teks materi secara manual.',
     });
   }
   if (extractedText.length > MAX_TEXT_CHARS) {
@@ -150,12 +177,20 @@ export default async function handler(req: ReqLike, res: ResLike) {
     return res.status(400).json({error: `Rentang halaman maksimal ${MAX_PAGES} halaman per proses.`});
   }
 
-  const questionCount = Math.min(MAX_QUESTIONS, Math.max(MIN_QUESTIONS, Math.round(Number(body.questionCount || 10))));
-  const difficulty = body.difficulty === 'mudah' || body.difficulty === 'sulit' ? body.difficulty : 'sedang';
+  const questionCount = Math.min(
+    MAX_QUESTIONS,
+    Math.max(MIN_QUESTIONS, Math.round(Number(body.questionCount || 10))),
+  );
+  const difficulty =
+    body.difficulty === 'mudah' || body.difficulty === 'sulit' ? body.difficulty : 'sedang';
   const inputType = body.inputType === 'pdf_bank' ? 'pdf_bank' : 'pdf_material';
-  const outputMode = body.outputMode === 'checklist' || body.outputMode === 'mixed' ? body.outputMode : 'multiple_choice';
+  const outputMode =
+    body.outputMode === 'checklist' || body.outputMode === 'mixed'
+      ? body.outputMode
+      : 'multiple_choice';
   const subjectName = String(body.subjectName || 'Pelajaran').slice(0, 80);
   const sourceDocTitle = String(body.sourceDocTitle || 'Dokumen PDF').slice(0, 140);
+  const pageRangeLabel = String(body.pageRangeLabel || `${pageCount} halaman`).slice(0, 40);
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -166,18 +201,33 @@ export default async function handler(req: ReqLike, res: ResLike) {
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    const modeInstruction =
+      outputMode === 'checklist'
+        ? 'Fokuskan output menjadi tugas praktek checklist step-by-step (kind: "checklist", isi checklistHint array 3-6 langkah konkret).'
+        : outputMode === 'mixed'
+          ? `Buat sekitar 80% soal Pilihan Ganda 5 opsi (A–E, kind: "multiple_choice") dan 20% tugas praktek step-by-step (kind: "checklist", isi checklistHint).`
+          : 'Buat seluruh soal sebagai Pilihan Ganda dengan TEPAT 5 opsi jawaban (mewakili A, B, C, D, E) menggunakan id opt_1 sampai opt_5.';
+
     const prompt = [
-      `Kamu adalah pembuat soal ujian & verifikator fakta untuk aplikasi belajar Bindexel.`,
-      `Mata pelajaran: ${subjectName}. Sumber: ${sourceDocTitle} (${body.pageRangeLabel || `${pageCount} halaman`}).`,
-      `Jenis input: ${inputType === 'pdf_bank' ? 'PDF Bank Soal (prioritaskan kunci jawaban bawaan dari dokumen jika ada)' : 'PDF Materi'}.`,
-      `Buat ${questionCount} butir dengan tingkat kesulitan "${difficulty}" dan mode "${outputMode}" dalam Bahasa Indonesia.`,
+      `Kamu adalah pembuat soal ujian, analis pembahasan, & verifikator fakta untuk aplikasi belajar Bindexel.`,
+      `Mata pelajaran: ${subjectName}. Sumber: ${sourceDocTitle} (${pageRangeLabel}).`,
+      `Jenis input: ${
+        inputType === 'pdf_bank'
+          ? 'PDF Bank Soal (ekstrak soal/opsi dari teks & prioritaskan kunci jawaban bawaan bila ada).'
+          : 'PDF Materi (susun soal pemahaman/analisis & pembahasan dari teks materi).'
+      }`,
+      `Jumlah total butir yang diminta: ${questionCount}. Tingkat kesulitan: "${difficulty}".`,
+      modeInstruction,
+      `Gunakan pencarian Google untuk memverifikasi kebenaran fakta setiap jawaban.`,
       `Aturan wajib:`,
-      `1. Kunci jawaban WAJIB terikat pada "correctOptionId" (id opsi, misal "opt_2"), BUKAN huruf A/B/C/D/E.`,
-      `2. Jika sumber berupa PDF Bank Soal dan kunci bawaannya bertentangan dengan hasil pencarian Google, pertahankan kunci dokumen atau tandai verifyBadge: "perlu_dicek" dan jelaskan perbedaannya di "conflictNote".`,
-      `3. Gunakan label verifyBadge hanya salah satu: "cocok_pdf", "didukung_google", atau "perlu_dicek".`,
-      `4. Cantumkan "pdfPageRef" bila terlihat nomor halaman di teks.`,
-      `5. Jawab HANYA dengan JSON murni tanpa teks pengantar dengan struktur:`,
-      `{"title":"...","questions":[{"id":"q_1","prompt":"...","topic":"...","kind":"multiple_choice","options":[{"id":"opt_1","text":"..."},{"id":"opt_2","text":"..."},{"id":"opt_3","text":"..."},{"id":"opt_4","text":"..."}],"correctOptionId":"opt_2","explanation":"...","pdfPageRef":"hal. 1","verifyBadge":"didukung_google","conflictNote":"","difficulty":"${difficulty}","checklistHint":[]}]}`,
+      `1. Kunci jawaban WAJIB terikat pada "correctOptionId" (id opsi, misal "opt_3"), BUKAN huruf A/B/C/D/E.`,
+      `2. Setiap soal pilihan ganda WAJIB memiliki 5 opsi yang jelas & masuk akal (A–E).`,
+      `3. Jika PDF Bank Soal memiliki kunci bawaan namun bertentangan dengan hasil pencarian Google, prioritaskan kunci bawaan PDF, tandai verifyBadge: "perlu_dicek", dan jelaskan perbedaannya pada "conflictNote".`,
+      `4. Gunakan label verifyBadge hanya salah satu: "cocok_pdf", "didukung_google", atau "perlu_dicek".`,
+      `5. Cantumkan "pdfPageRef" (misal "Hal. 3") berdasarkan penanda [Halaman X] pada teks bila ada.`,
+      `6. Berikan "explanation" berbahasa Indonesia yang jelas, ringkas, dan menjelaskan mengapa opsi benar tepat.`,
+      `7. Jawab HANYA dengan JSON murni tanpa teks pengantar dengan struktur:`,
+      `{"title":"...","questions":[{"id":"q_1","prompt":"...","topic":"...","kind":"multiple_choice","options":[{"id":"opt_1","text":"..."},{"id":"opt_2","text":"..."},{"id":"opt_3","text":"..."},{"id":"opt_4","text":"..."},{"id":"opt_5","text":"..."}],"correctOptionId":"opt_2","explanation":"...","pdfPageRef":"Hal. 1","verifyBadge":"didukung_google","conflictNote":"","difficulty":"${difficulty}","checklistHint":[]}]}`,
       `--- TEKS SUMBER ---`,
       extractedText,
     ].join('\n');
@@ -193,32 +243,40 @@ export default async function handler(req: ReqLike, res: ResLike) {
       {signal: controller.signal},
     );
 
-    const outputText = (interaction as {output?: {text?: string}; steps?: Array<{type?: string; content?: Array<{text?: string; annotations?: Array<{type?: string; title?: string; url?: string}>}>}>});
     const citations: Array<{title: string; url: string}> = [];
     let collectedText = '';
 
-    for (const step of outputText.steps || []) {
-      for (const part of step.content || []) {
-        if (typeof part.text === 'string') {
-          collectedText += part.text;
-        }
-        for (const ann of part.annotations || []) {
-          if (ann.type === 'url_citation' && ann.url && /^https?:\/\//i.test(ann.url)) {
-            if (!citations.some((c) => c.url === ann.url)) {
-              citations.push({title: ann.title || ann.url, url: ann.url});
+    for (const step of interaction.steps ?? []) {
+      if (step.type === 'model_output') {
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            if (typeof block.text === 'string') {
+              collectedText += block.text;
+            }
+            for (const ann of block.annotations ?? []) {
+              if (ann.type === 'url_citation' && ann.url && /^https?:\/\//i.test(ann.url)) {
+                if (!citations.some((c) => c.url === ann.url)) {
+                  citations.push({title: ann.title || ann.url, url: ann.url});
+                }
+              }
             }
           }
         }
       }
     }
-    if (!collectedText && typeof outputText.output?.text === 'string') {
-      collectedText = outputText.output.text;
+    if (!collectedText && typeof interaction.output_text === 'string') {
+      collectedText = interaction.output_text;
     }
 
-    const parsed = extractJsonArrayOrObject(collectedText) as {title?: string; questions?: Array<Record<string, unknown>>};
+    const parsed = extractJsonObject(collectedText) as {
+      title?: string;
+      questions?: Array<Record<string, unknown>>;
+    };
     const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
     if (rawQuestions.length === 0) {
-      return res.status(502).json({error: 'Hasil pembuatan soal kosong. Coba ulangi dengan potongan teks yang lebih jelas.'});
+      return res.status(502).json({
+        error: 'Hasil pembuatan soal kosong. Coba ulangi dengan potongan teks PDF yang lebih jelas.',
+      });
     }
 
     const sanitizedQuestions = rawQuestions.slice(0, MAX_QUESTIONS).map((q, idx) => ({
@@ -228,7 +286,10 @@ export default async function handler(req: ReqLike, res: ResLike) {
     }));
 
     return res.status(200).json({
-      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : `Kuis ${sourceDocTitle}`,
+      title:
+        typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title.trim()
+          : `Kuis ${sourceDocTitle}`,
       difficulty,
       sourceType: inputType,
       sourceDocTitle,
@@ -236,11 +297,16 @@ export default async function handler(req: ReqLike, res: ResLike) {
       sources: citations.slice(0, 10),
     });
   } catch (err) {
-    const msg = err instanceof Error && err.name === 'AbortError'
-      ? 'Waktu pemrosesan habis. Kurangi jumlah halaman atau jumlah soal lalu coba lagi.'
-      : 'Terjadi kendala saat membuat soal otomatis. Silakan coba lagi atau gunakan Import JSON Manual.';
+    const msg =
+      err instanceof Error && err.name === 'AbortError'
+        ? 'Waktu pemrosesan habis. Kurangi jumlah halaman atau jumlah soal lalu coba lagi.'
+        : 'Terjadi kendala saat menghubungi layanan pembuat soal. Periksa konfigurasi server atau coba lagi.';
     return res.status(500).json({error: msg});
   } finally {
     clearTimeout(timer);
   }
+}
+
+export default async function handler(req: ReqLike, res: ResLike) {
+  return handleGenerateQuiz(req, res);
 }

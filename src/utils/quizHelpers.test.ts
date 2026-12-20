@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildFallbackExtractionPrompt,
+  clampPageRange,
+  formatPageRangeLabel,
+  getOptionLetter,
+  MAX_PDF_PAGES_PER_BATCH,
+  QUIZ_COUNT_PRESETS,
+} from './quizHelpers';
+import {parseImportedQuizJson, shuffleQuizQuestions, gradeQuizAttempt} from './studyLogic';
+
+test('getOptionLetter maps zero-based indices cleanly to A-E', () => {
+  assert.equal(getOptionLetter(0), 'A');
+  assert.equal(getOptionLetter(1), 'B');
+  assert.equal(getOptionLetter(2), 'C');
+  assert.equal(getOptionLetter(3), 'D');
+  assert.equal(getOptionLetter(4), 'E');
+  assert.equal(getOptionLetter(26), '27');
+});
+
+test('clampPageRange enforces document bounds and max batch span', () => {
+  const normal = clampPageRange(2, 8, 20);
+  assert.deepEqual(normal, {fromPage: 2, toPage: 8, pageCount: 7, clamped: false});
+
+  const tooWide = clampPageRange(5, 30, 50);
+  assert.equal(tooWide.fromPage, 5);
+  assert.equal(tooWide.toPage, 5 + MAX_PDF_PAGES_PER_BATCH - 1);
+  assert.equal(tooWide.pageCount, MAX_PDF_PAGES_PER_BATCH);
+  assert.equal(tooWide.clamped, true);
+
+  const reversed = clampPageRange(9, 3, 12);
+  assert.equal(reversed.fromPage, 9);
+  assert.equal(reversed.toPage, 9);
+  assert.equal(reversed.pageCount, 1);
+  assert.equal(reversed.clamped, true);
+
+  const outOfBounds = clampPageRange(-2, 999, 6);
+  assert.equal(outOfBounds.fromPage, 1);
+  assert.equal(outOfBounds.toPage, 6);
+  assert.equal(outOfBounds.clamped, true);
+});
+
+test('formatPageRangeLabel formats single and multi-page ranges', () => {
+  assert.equal(formatPageRangeLabel(4, 4), 'Hal. 4');
+  assert.equal(formatPageRangeLabel(2, 11), 'Hal. 2–11');
+});
+
+test('buildFallbackExtractionPrompt includes clamped question count and schema rules', () => {
+  assert.deepEqual([...QUIZ_COUNT_PRESETS], [5, 10, 15, 20, 25, 30]);
+  const prompt = buildFallbackExtractionPrompt({
+    subjectName: 'Hukum Dasar',
+    docTitle: 'Modul Konstitusi',
+    pageRangeLabel: 'Hal. 1–5',
+    inputType: 'pdf_bank',
+    questionCount: 99,
+    difficulty: 'sulit',
+    outputMode: 'mixed',
+    extractedText: 'Pasal 1 ayat 1 menyatakan bahwa Negara Indonesia ialah Negara Kesatuan.',
+  });
+  assert.ok(prompt.includes('Jumlah Soal: 30'));
+  assert.ok(prompt.includes('correctOptionId'));
+  assert.ok(prompt.includes('perlu_dicek'));
+  assert.ok(prompt.includes('Campuran Pilihan Ganda A–E + Checklist Praktek'));
+});
+
+test('parseImportedQuizJson preserves 5-option A-E questions and checklist practice items', () => {
+  const payload = JSON.stringify({
+    title: 'Paket Campuran Konstitusi',
+    difficulty: 'sedang',
+    sourceDocTitle: 'Modul.pdf',
+    questions: [
+      {
+        id: 'q_mc1',
+        prompt: 'Pasal berapa yang mengatur bentuk negara?',
+        topic: 'UUD 1945',
+        kind: 'multiple_choice',
+        options: [
+          {id: 'opt_1', text: 'Pasal 1 ayat (1)'},
+          {id: 'opt_2', text: 'Pasal 2 ayat (1)'},
+          {id: 'opt_3', text: 'Pasal 3 ayat (1)'},
+          {id: 'opt_4', text: 'Pasal 4 ayat (1)'},
+          {id: 'opt_5', text: 'Pasal 5 ayat (1)'},
+        ],
+        correctOptionId: 'opt_1',
+        explanation: 'Pasal 1 ayat (1) UUD 1945.',
+        pdfPageRef: 'Hal. 2',
+        verifyBadge: 'cocok_pdf',
+        citations: [{title: 'UUD 1945', url: 'https://www.mpr.go.id'}],
+      },
+      {
+        id: 'q_chk1',
+        prompt: 'Ringkas perbedaan negara kesatuan dan federal.',
+        topic: 'Praktek Analisis',
+        kind: 'checklist',
+        checklistHint: ['Sebutkan definisi negara kesatuan', 'Bandingkan dengan federal'],
+        explanation: 'Gunakan tabel perbandingan sederhana.',
+        pdfPageRef: 'Hal. 3',
+        verifyBadge: 'cocok_pdf',
+      },
+    ],
+  });
+
+  const parsed = parseImportedQuizJson(payload, 'sub_hukum');
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  assert.equal(parsed.quiz.questions.length, 2);
+  const mc = parsed.quiz.questions[0];
+  assert.equal(mc.options.length, 5);
+  assert.equal(mc.correctOptionId, 'opt_1');
+  assert.equal(mc.citations.length, 1);
+
+  const chk = parsed.quiz.questions[1];
+  assert.equal(chk.kind, 'checklist');
+  assert.equal(chk.options.length, 0);
+  assert.deepEqual(chk.checklistHint, ['Sebutkan definisi negara kesatuan', 'Bandingkan dengan federal']);
+
+  // Ensure shuffling options keeps correctOptionId valid & grading ignores checklist items
+  const shuffled = shuffleQuizQuestions([mc, chk], false, true, () => 0.15);
+  const graded = gradeQuizAttempt(shuffled, {q_mc1: 'opt_1'});
+  assert.equal(graded.totalCount, 1);
+  assert.equal(graded.correctCount, 1);
+  assert.equal(graded.scorePercent, 100);
+});

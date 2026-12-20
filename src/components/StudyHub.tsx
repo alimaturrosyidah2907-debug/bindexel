@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarDays,
   Clock,
+  FileUp,
   FlaskConical,
   GraduationCap,
   Layers,
@@ -47,6 +48,7 @@ type StudySubTabId =
   | 'calendar'
   | 'planner'
   | 'cycles'
+  | 'pdf_quiz'
   | 'quiz'
   | 'mistakes'
   | 'labs'
@@ -98,6 +100,7 @@ const SUB_TABS: Array<{id: StudySubTabId; label: string; icon: React.ComponentTy
   {id: 'calendar', label: 'Kalender', icon: CalendarDays},
   {id: 'planner', label: 'Manajemen Belajar', icon: Sparkles},
   {id: 'cycles', label: 'Alur Sesi', icon: Repeat},
+  {id: 'pdf_quiz', label: 'Upload PDF → Kuis', icon: FileUp},
   {id: 'quiz', label: 'Bank Soal & Ujian', icon: GraduationCap},
   {id: 'mistakes', label: 'Buku Salah', icon: AlertCircle},
   {id: 'labs', label: 'Lab Praktek', icon: FlaskConical},
@@ -145,6 +148,7 @@ export const StudyHub: React.FC<Props> = ({
   const [subTab, setSubTab] = useState<StudySubTabId>('overview');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [drillQuestions, setDrillQuestions] = useState<StudyQuestion[] | null>(null);
+  const [quizPanelResetSeq, setQuizPanelResetSeq] = useState(0);
 
   const activeSubjects = useMemo(() => data.subjects.filter((s) => !s.deletedAt), [data.subjects]);
   const selectedSubject = useMemo(
@@ -246,7 +250,12 @@ export const StudyHub: React.FC<Props> = ({
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setSubTab(t.id)}
+                onClick={() => {
+                  if (t.id === 'pdf_quiz' || t.id === 'quiz') {
+                    setQuizPanelResetSeq((n) => n + 1);
+                  }
+                  setSubTab(t.id);
+                }}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   active
                     ? 'bg-(--bx-accent) text-white shadow-sm'
@@ -361,17 +370,24 @@ export const StudyHub: React.FC<Props> = ({
         />
       )}
 
-      {subTab === 'quiz' && (
+      {(subTab === 'quiz' || subTab === 'pdf_quiz') && (
         <StudyQuizPanel
           profile={profile}
           subject={selectedSubject}
           quizzes={data.quizzes}
           attempts={data.attempts}
           cheatSheets={data.cheatSheets}
+          docs={data.docs}
+          initialSubView={subTab === 'pdf_quiz' ? 'generator' : 'list'}
+          resetSignal={quizPanelResetSeq}
           onUpsertQuiz={onUpsertQuiz}
           onDeleteQuiz={onDeleteQuiz}
           onSaveAttempt={onSaveAttempt}
           onRecordMistakes={onRecordMistakes}
+          onUpsertDoc={onUpsertDoc}
+          onUpsertLab={onUpsertLab}
+          onOpenSubjects={() => setSubTab('subjects')}
+          onOpenLabs={() => setSubTab('labs')}
           onFocusModeChange={onFocusModeChange}
           onNotify={onNotify}
           onRequestUpgrade={onRequestUpgrade}
