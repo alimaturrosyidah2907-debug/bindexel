@@ -52,6 +52,7 @@ import {
   MAX_PDF_PAGES_PER_BATCH,
   MAX_QUIZ_QUESTIONS,
   MIN_QUIZ_QUESTIONS,
+  parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
 } from '../../utils/quizHelpers';
 import {extractTextFromPdfFile, inspectPdfFile} from '../../utils/pdfExtractor';
@@ -211,6 +212,16 @@ export const StudyQuizPanel: React.FC<Props> = ({
   const subjectDocs = useMemo(
     () => (subject ? docs.filter((d) => d.subjectId === subject.id) : []),
     [docs, subject],
+  );
+  const localBankPreview = useMemo(
+    () =>
+      genText.trim().length >= 80
+        ? parseBankQuestionsFromText(genText, {
+            defaultTopic: genDocTitle.trim() || subject?.name || 'Umum',
+            maxQuestions: genQCount,
+          })
+        : [],
+    [genText, genDocTitle, subject?.name, genQCount],
   );
 
   // Handle mistake drill request from Buku Salah
@@ -579,6 +590,57 @@ export const StudyQuizPanel: React.FC<Props> = ({
     } catch {
       onNotify('Gagal menyalin otomatis. Pilih teks secara manual.');
     }
+  };
+
+  const handleExtractLocalBankQuestions = () => {
+    if (!subject) {
+      onNotify('Buat atau pilih pelajaran terlebih dahulu.');
+      onOpenSubjects?.();
+      return;
+    }
+    if (localBankPreview.length === 0) {
+      onNotify('Tidak ditemukan pola pilihan ganda A–E pada teks PDF ini.');
+      return;
+    }
+    const now = Date.now();
+    const createdQuiz: StudyQuiz = {
+      id: generateStudyId('qz'),
+      subjectId: subject.id,
+      title: genDocTitle.trim() ? `${genDocTitle.trim()} (Ekstrak PDF)` : `Latihan ${subject.name}`,
+      sourceType: 'pdf_bank',
+      sourceDocTitle: genDocTitle.trim() || pdfFile?.name || `Materi ${subject.name}`,
+      difficulty: genDiff,
+      questions: localBankPreview.map((item) => ({
+        id: item.id,
+        prompt: item.prompt,
+        topic: item.topic,
+        options: item.options,
+        correctOptionId: item.correctOptionId,
+        explanation: item.explanation,
+        pdfPageRef: item.pdfPageRef,
+        verifyBadge: item.verifyBadge,
+        conflictNote: item.conflictNote,
+        citations: [],
+        difficulty: genDiff,
+        kind: 'multiple_choice',
+      })),
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    onUpsertQuiz(createdQuiz);
+    setActiveQuiz(createdQuiz);
+    if (pdfFile && onUpsertDoc) {
+      handleSavePdfMetadataToLibrary();
+    }
+    setGenError('');
+    setBackendFallback(false);
+    setSubView('list');
+    const embeddedKeys = localBankPreview.filter((q) => q.hasEmbeddedKey).length;
+    onNotify(
+      embeddedKeys > 0
+        ? `Berhasil mengekstrak ${localBankPreview.length} soal A–E dari PDF (${embeddedKeys} kunci terdeteksi).`
+        : `Berhasil mengekstrak ${localBankPreview.length} soal A–E dari PDF! Gunakan Cek di Google / Edit untuk memastikan kunci jawaban.`,
+    );
   };
 
   const handleAddManualQuestion = (e: React.FormEvent) => {
@@ -1901,6 +1963,15 @@ export const StudyQuizPanel: React.FC<Props> = ({
                 <p>{genError}</p>
                 {backendFallback && (
                   <div className="flex flex-wrap gap-2 pt-1">
+                    {localBankPreview.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleExtractLocalBankQuestions}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Ekstrak {localBankPreview.length} Soal A–E dari PDF (Lokal)
+                      </button>
+                    )}
                     {genText.trim().length >= 120 && (
                       <button
                         type="button"

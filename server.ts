@@ -59,6 +59,7 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', process.env.ALLOWED_ORIGIN || '*');
     res.json({ok: true, quizGeneratorConfigured: Boolean(process.env.GEMINI_API_KEY)});
   });
 

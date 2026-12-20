@@ -27,6 +27,8 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
       - name: Build Vite
+        env:
+          VITE_QUIZ_API_URL: ${{ secrets.VITE_QUIZ_API_URL }}
         run: npm run build -- --base=/bindexel/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
