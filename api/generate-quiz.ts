@@ -139,7 +139,7 @@ export async function handleGenerateQuiz(
   if (!apiKey) {
     return res.status(503).json({
       error:
-        'Layanan generator belum dikonfigurasi di server. Pastikan secret GEMINI_API_KEY sudah aktif atau gunakan Import JSON Manual.',
+        'Layanan verifikasi otomatis Google belum aktif di server ini.',
     });
   }
 
@@ -148,13 +148,13 @@ export async function handleGenerateQuiz(
   const user = await verifyFirebaseIdToken(authHeader, fallbackFirebaseApiKey);
   if (!user) {
     return res.status(401).json({
-      error: 'Masuk dengan akun Google terlebih dahulu untuk membuat soal otomatis.',
+      error: 'Masuk dengan akun Google terlebih dahulu agar materi PDF dan referensi Google bisa diproses otomatis.',
     });
   }
 
   if (!checkAndIncrementQuota(user.uid)) {
     return res.status(429).json({
-      error: `Batas harian generator (${DAILY_USER_QUOTA} permintaan/hari) tercapai. Silakan coba lagi besok.`,
+      error: `Batas harian pembuatan soal otomatis (${DAILY_USER_QUOTA} kali/hari) tercapai. Silakan coba lagi besok.`,
     });
   }
 
@@ -163,12 +163,12 @@ export async function handleGenerateQuiz(
   if (extractedText.length < MIN_TEXT_CHARS) {
     return res.status(422).json({
       error:
-        'Teks terlalu sedikit atau file PDF tampak berupa hasil scan/gambar. Unggah PDF berbasis teks atau tempel teks materi secara manual.',
+        'Isi teks di rentang halaman PDF ini terlalu sedikit (kemungkinan hasil scan gambar). Pilih rentang halaman lain atau unggah PDF berbasis teks.',
     });
   }
   if (extractedText.length > MAX_TEXT_CHARS) {
     return res.status(413).json({
-      error: `Ukuran teks melebihi batas aman (${MAX_TEXT_CHARS} karakter). Kurangi rentang halaman menjadi maksimal ${MAX_PAGES} halaman.`,
+      error: `Isi halaman melebihi batas sekali proses. Kurangi rentang halaman menjadi maksimal ${MAX_PAGES} halaman.`,
     });
   }
 
@@ -209,24 +209,26 @@ export async function handleGenerateQuiz(
           : 'Buat seluruh soal sebagai Pilihan Ganda dengan TEPAT 5 opsi jawaban (mewakili A, B, C, D, E) menggunakan id opt_1 sampai opt_5.';
 
     const prompt = [
-      `Kamu adalah pembuat soal ujian, analis pembahasan, & verifikator fakta untuk aplikasi belajar Bindexel.`,
-      `Mata pelajaran: ${subjectName}. Sumber: ${sourceDocTitle} (${pageRangeLabel}).`,
-      `Jenis input: ${
+      `Kamu adalah tim penyusun soal resmi, ahli materi, dan verifikator fakta untuk aplikasi belajar Bindexel.`,
+      `Mata pelajaran: ${subjectName}. Sumber dokumen: ${sourceDocTitle} (${pageRangeLabel}).`,
+      `Jenis dokumen: ${
         inputType === 'pdf_bank'
-          ? 'PDF Bank Soal (ekstrak soal/opsi dari teks & prioritaskan kunci jawaban bawaan bila ada).'
-          : 'PDF Materi (susun soal pemahaman/analisis & pembahasan dari teks materi).'
+          ? 'PDF Bank Soal (ambil seluruh butir soal & pilihan A–E dari dokumen, perbaiki salah ketik ringan bila ada, lalu VERIFIKASI ULANG setiap kunci jawaban lewat Google Search).'
+          : 'PDF Materi (kolaborasikan isi materi PDF dengan referensi resmi dari Google Search untuk menyusun soal berkualitas tinggi beserta pembahasan yang akurat).'
       }`,
       `Jumlah total butir yang diminta: ${questionCount}. Tingkat kesulitan: "${difficulty}".`,
       modeInstruction,
-      `Gunakan pencarian Google untuk memverifikasi kebenaran fakta setiap jawaban.`,
-      `Aturan wajib:`,
-      `1. Kunci jawaban WAJIB terikat pada "correctOptionId" (id opsi, misal "opt_3"), BUKAN huruf A/B/C/D/E.`,
-      `2. Setiap soal pilihan ganda WAJIB memiliki 5 opsi yang jelas & masuk akal (A–E).`,
-      `3. Kunci jawaban ("correctOptionId") WAJIB benar sesuai referensi resmi hasil pencarian Google. Jika kunci bawaan PDF Bank Soal bertentangan dengan hasil Google, gunakan jawaban yang benar sesuai Google, tandai verifyBadge: "didukung_google" (atau "perlu_dicek" jika referensi masih ambigu), dan catat perbedaannya di "conflictNote".`,
-      `4. Gunakan label verifyBadge hanya salah satu: "cocok_pdf", "didukung_google", atau "perlu_dicek".`,
-      `5. Cantumkan "pdfPageRef" (misal "Hal. 3") berdasarkan penanda [Halaman X] pada teks bila ada.`,
-      `6. Berikan "explanation" berbahasa Indonesia yang jelas, ringkas, dan menjelaskan mengapa opsi benar tepat.`,
-      `7. Jawab HANYA dengan JSON murni tanpa teks pengantar dengan struktur:`,
+      `PROSES KOLABORASI WAJIB (PDF + GOOGLE SEARCH):`,
+      `1. Pelajari konteks, konsep, dan fakta di dalam TEKS SUMBER PDF.`,
+      `2. Gunakan pencarian Google (google_search) untuk MEMVERIFIKASI kebenaran faktual, pasal, undang-undang, definisi resmi, dan angka terbaru bagi SETIAP soal yang kamu susun atau ambil.`,
+      `3. Perhatikan dengan teliti kata kunci seperti "kecuali", "yang bukan", "tidak termasuk", dan pengecualian hukum/konsep.`,
+      `4. Kunci jawaban ("correctOptionId") WAJIB terikat pada id opsi (misal "opt_3"), BUKAN huruf A/B/C/D/E, dan HARUS BENAR sesuai kolaborasi materi PDF + referensi resmi Google Search.`,
+      `5. Jika terdapat kunci bawaan di PDF yang bertentangan dengan fakta resmi hasil pencarian Google, GUNAKAN jawaban yang benar menurut referensi resmi Google Search, tandai verifyBadge: "didukung_google", dan jelaskan singkat koreksinya di "conflictNote".`,
+      `6. Setiap soal pilihan ganda WAJIB memiliki 5 opsi yang jelas & masuk akal (A–E).`,
+      `7. Gunakan label verifyBadge: "didukung_google" (terverifikasi fakta Google), "cocok_pdf" (sesuai materi PDF & tidak bertentangan), atau "perlu_dicek" (hanya bila referensi benar-benar masih ambigu).`,
+      `8. Cantumkan "pdfPageRef" (misal "Hal. 3") berdasarkan penanda [Halaman X] pada teks.`,
+      `9. Berikan "explanation" berbahasa Indonesia yang jelas, ringkas (2–3 kalimat), dan menyebutkan dasar hukum / alasan konsep mengapa jawaban tersebut benar.`,
+      `10. Jawab HANYA dengan JSON murni tanpa teks pengantar dengan struktur:`,
       `{"title":"...","questions":[{"id":"q_1","prompt":"...","topic":"...","kind":"multiple_choice","options":[{"id":"opt_1","text":"..."},{"id":"opt_2","text":"..."},{"id":"opt_3","text":"..."},{"id":"opt_4","text":"..."},{"id":"opt_5","text":"..."}],"correctOptionId":"opt_2","explanation":"...","pdfPageRef":"Hal. 1","verifyBadge":"didukung_google","conflictNote":"","difficulty":"${difficulty}","checklistHint":[]}]}`,
       `--- TEKS SUMBER ---`,
       extractedText,
@@ -237,6 +239,7 @@ export async function handleGenerateQuiz(
         model: 'gemini-helium',
         input: prompt,
         tools: [{type: 'google_search'}],
+        generation_config: {thinking_level: 'medium'},
         store: false,
         response_format: {type: 'text'},
       },

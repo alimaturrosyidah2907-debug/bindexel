@@ -214,6 +214,7 @@ export async function handleVerifyQuiz(
         model: 'gemini-helium',
         input: prompt,
         tools: [{type: 'google_search'}],
+        generation_config: {thinking_level: 'medium'},
         store: false,
         response_format: {type: 'text'},
       },

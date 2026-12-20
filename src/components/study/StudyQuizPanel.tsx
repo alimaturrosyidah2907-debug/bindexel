@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
-  ClipboardCopy,
-  Download,
   Edit3,
   ExternalLink,
   FileText,
@@ -18,7 +16,6 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  Search,
   Shuffle,
   Sparkles,
   Trash2,
@@ -45,8 +42,6 @@ import type {
 import {toDateKey} from '../../utils/analytics';
 import {checkStudyFeature} from '../../utils/featureGate';
 import {
-  applyAnswerKeysToQuestions,
-  buildFallbackExtractionPrompt,
   chunkArray,
   clampPageRange,
   formatPageRangeLabel,
@@ -55,15 +50,12 @@ import {
   MAX_QUIZ_QUESTIONS,
   mergeVerifiedKeysIntoQuiz,
   MIN_QUIZ_QUESTIONS,
-  parseAnswerKeyMapFromText,
-  parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
   resolveQuizApiEndpoint,
   type VerifiedQuizKeyResult,
 } from '../../utils/quizHelpers';
-import {extractTextFromPdfFile, inspectPdfFile, scanPdfForAnswerKeys} from '../../utils/pdfExtractor';
+import {extractTextFromPdfFile, inspectPdfFile} from '../../utils/pdfExtractor';
 import {
-  exportQuizToJsonString,
   formatCountdown,
   gradeQuizAttempt,
   parseImportedQuizJson,
@@ -98,7 +90,7 @@ interface Props {
 
 const VERIFY_BADGE_META: Record<StudyVerifyBadge, {label: string; cls: string}> = {
   cocok_pdf: {label: 'Cocok PDF', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'},
-  didukung_google: {label: 'Didukung Google', cls: 'bg-blue-500/15 text-blue-700 dark:text-blue-300'},
+  didukung_google: {label: 'Terverifikasi Google', cls: 'bg-blue-500/15 text-blue-700 dark:text-blue-300'},
   perlu_dicek: {label: 'Perlu Dicek', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300'},
   manual: {label: 'Manual', cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300'},
 };
@@ -128,7 +120,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
   drillMistakeQuestions,
   onClearDrillMistakes,
 }) => {
-  const [subView, setSubView] = useState<'list' | 'manual' | 'generator' | 'import' | 'runner' | 'result'>(
+  const [subView, setSubView] = useState<'list' | 'manual' | 'generator' | 'runner' | 'result'>(
     initialSubView,
   );
   const [activeQuiz, setActiveQuiz] = useState<StudyQuiz | null>(null);
@@ -169,17 +161,14 @@ export const StudyQuizPanel: React.FC<Props> = ({
   const [newExplain, setNewExplain] = useState('');
   const [newPageRef, setNewPageRef] = useState('');
 
-  // JSON import
-  const [importJson, setImportJson] = useState('');
-  const [importError, setImportError] = useState('');
-
-  // Real PDF upload + generator state
+  // Real PDF upload + generator state (text stays strictly behind the scenes)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(0);
   const [pdfFromPage, setPdfFromPage] = useState<number>(1);
   const [pdfToPage, setPdfToPage] = useState<number>(10);
+  const [extractedRange, setExtractedRange] = useState<{from: number; to: number} | null>(null);
   const [pdfExtracting, setPdfExtracting] = useState(false);
   const [pdfScanWarning, setPdfScanWarning] = useState('');
 
@@ -191,7 +180,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
   const [genText, setGenText] = useState('');
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState('');
-  const [backendFallback, setBackendFallback] = useState(false);
   const [verifyingQuizId, setVerifyingQuizId] = useState<string | null>(null);
   const [verifyingQuestionId, setVerifyingQuestionId] = useState<string | null>(null);
   const [verifyProgressLabel, setVerifyProgressLabel] = useState('');
@@ -221,16 +209,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
   const subjectDocs = useMemo(
     () => (subject ? docs.filter((d) => d.subjectId === subject.id) : []),
     [docs, subject],
-  );
-  const localBankPreview = useMemo(
-    () =>
-      genText.trim().length >= 80
-        ? parseBankQuestionsFromText(genText, {
-            defaultTopic: genDocTitle.trim() || subject?.name || 'Umum',
-            maxQuestions: genQCount,
-          })
-        : [],
-    [genText, genDocTitle, subject?.name, genQCount],
   );
 
   // Handle mistake drill request from Buku Salah
@@ -386,7 +364,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
     }
     setGenError('');
     setPdfScanWarning('');
-    setBackendFallback(false);
     setPdfExtracting(true);
     try {
       const info = await inspectPdfFile(file);
@@ -396,15 +373,15 @@ export const StudyQuizPanel: React.FC<Props> = ({
       setPdfFromPage(range.fromPage);
       setPdfToPage(range.toPage);
       setGenDocTitle(info.title);
-      // Immediately extract initial page range so it feels effortless
       const extracted = await extractTextFromPdfFile(file, range.fromPage, range.toPage);
       setGenText(extracted.text);
+      setExtractedRange({from: extracted.fromPage, to: extracted.toPage});
       if (extracted.isLikelyScanned) {
         setPdfScanWarning(
-          'PDF ini tampak berupa hasil scan/gambar dengan teks sangat sedikit. Unggah PDF berbasis teks atau tempel teks materi secara manual.',
+          'PDF ini tampak berupa hasil scan/gambar dengan teks sangat sedikit. Gunakan PDF berbasis teks agar dapat dibaca otomatis.',
         );
       } else {
-        onNotify(`PDF dibaca (${info.totalPages} hal). Teks ${formatPageRangeLabel(extracted.fromPage, extracted.toPage)} siap dianalisis.`);
+        onNotify(`PDF siap diproses (${formatPageRangeLabel(extracted.fromPage, extracted.toPage)} dari ${info.totalPages} hal).`);
       }
     } catch {
       setGenError('Gagal membaca file PDF. Pastikan file tidak dikunci password atau rusak.');
@@ -413,7 +390,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
     }
   };
 
-  const handleReExtractRange = async () => {
+  const handleApplyPageRange = async () => {
     if (!pdfFile) return;
     setGenError('');
     setPdfScanWarning('');
@@ -424,17 +401,18 @@ export const StudyQuizPanel: React.FC<Props> = ({
       setPdfToPage(range.toPage);
       const extracted = await extractTextFromPdfFile(pdfFile, range.fromPage, range.toPage);
       setGenText(extracted.text);
+      setExtractedRange({from: extracted.fromPage, to: extracted.toPage});
       if (extracted.isLikelyScanned) {
         setPdfScanWarning(
-          'Rentang halaman ini hampir tidak memiliki teks yang bisa dipilih (kemungkinan gambar/scan). Coba rentang halaman lain atau tempel teks manual.',
+          'Rentang halaman ini hampir tidak memiliki teks yang terbaca (kemungkinan gambar/scan). Coba pilih rentang halaman lain.',
         );
       } else {
         onNotify(
-          `Berhasil mengekstrak teks ${formatPageRangeLabel(extracted.fromPage, extracted.toPage)}${range.clamped ? ' (dibatasi maks 15 hal/proses).' : '.'}`,
+          `Siap memakai ${formatPageRangeLabel(extracted.fromPage, extracted.toPage)}${range.clamped ? ' (dibatasi maks 15 hal per proses).' : '.'}`,
         );
       }
     } catch {
-      setGenError('Gagal mengekstrak teks dari rentang halaman yang dipilih.');
+      setGenError('Gagal membaca rentang halaman yang dipilih.');
     } finally {
       setPdfExtracting(false);
     }
@@ -452,7 +430,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
       referenceUrl: '',
       totalPages: Math.max(1, pdfTotalPages || pdfToPage),
       lastReadPage: Math.max(1, pdfToPage),
-      note: `Metadata saja (file PDF tidak disimpan di cloud). Terakhir diekstrak ${formatPageRangeLabel(pdfFromPage, pdfToPage)}.`,
+      note: `Metadata saja (file PDF tidak disimpan di cloud). Terakhir digunakan ${formatPageRangeLabel(pdfFromPage, pdfToPage)}.`,
       createdAtMs: now,
       updatedAtMs: now,
     });
@@ -470,12 +448,11 @@ export const StudyQuizPanel: React.FC<Props> = ({
       return;
     }
     setGenError('');
-    setBackendFallback(false);
-    const check = validateExtractedPdfText(genText);
-    if (!check.ok) {
-      setGenError(check.reason);
+    if (!pdfFile && genText.trim().length < 120) {
+      setGenError('Pilih file PDF materi atau bank soal terlebih dahulu.');
       return;
     }
+
     const pageRange = clampPageRange(
       pdfFromPage,
       pdfToPage,
@@ -486,6 +463,29 @@ export const StudyQuizPanel: React.FC<Props> = ({
 
     setGenLoading(true);
     try {
+      // Silently refresh PDF text if user changed the page range before clicking Generate
+      let sourceText = genText;
+      if (
+        pdfFile &&
+        (!extractedRange ||
+          extractedRange.from !== pageRange.fromPage ||
+          extractedRange.to !== pageRange.toPage ||
+          !sourceText.trim())
+      ) {
+        setPdfFromPage(pageRange.fromPage);
+        setPdfToPage(pageRange.toPage);
+        const refreshed = await extractTextFromPdfFile(pdfFile, pageRange.fromPage, pageRange.toPage);
+        sourceText = refreshed.text;
+        setGenText(refreshed.text);
+        setExtractedRange({from: refreshed.fromPage, to: refreshed.toPage});
+      }
+
+      const check = validateExtractedPdfText(sourceText);
+      if (!check.ok) {
+        setGenError('Isi teks di halaman PDF ini terlalu sedikit untuk dibuat soal. Pilih rentang halaman lain atau PDF berbasis teks.');
+        return;
+      }
+
       const env = (import.meta as unknown as {env?: {VITE_QUIZ_API_URL?: string}}).env;
       const endpoint = resolveQuizApiEndpoint('/api/generate-quiz', env?.VITE_QUIZ_API_URL);
       const token = await auth.currentUser?.getIdToken().catch(() => '');
@@ -509,15 +509,18 @@ export const StudyQuizPanel: React.FC<Props> = ({
       });
       const contentType = resp.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setBackendFallback(true);
         throw new Error(
-          'Endpoint server /api/generate-quiz belum aktif di alamat ini (misalnya hosting statis GitHub Pages). Hubungkan backend serverless ber-env GEMINI_API_KEY, atau salin prompt di bawah lalu pakai Import JSON Manual.',
+          'Verifikasi otomatis Google belum aktif di alamat halaman ini. Buka Bindexel dari tautan aplikasi utama yang sudah terhubung ke server agar materi PDF dan Google Search langsung berkolaborasi membuat soal serta kunci jawaban yang benar secara otomatis.',
         );
       }
       const data = (await resp.json()) as {error?: string; title?: string; questions?: StudyQuestion[]};
       if (!resp.ok) {
-        if (resp.status === 503) setBackendFallback(true);
-        throw new Error(data.error || 'Gagal membuat soal otomatis.');
+        if (resp.status === 503) {
+          throw new Error(
+            'Verifikasi otomatis Google belum aktif di alamat halaman ini. Buka Bindexel dari tautan aplikasi utama yang sudah terhubung ke server agar materi PDF dan Google Search langsung berkolaborasi membuat soal serta kunci jawaban yang benar secara otomatis.',
+          );
+        }
+        throw new Error(data.error || 'Belum berhasil menyusun soal terverifikasi saat ini.');
       }
 
       const parsed = parseImportedQuizJson(
@@ -529,14 +532,17 @@ export const StudyQuizPanel: React.FC<Props> = ({
         }),
         subject.id,
       );
-      if (!parsed.ok) throw new Error(parsed.error);
+      if (!parsed.ok) {
+        throw new Error('Hasil soal belum lengkap. Silakan coba klik sekali lagi.');
+      }
 
       const mcItems = parsed.quiz.questions.filter((q) => q.kind !== 'checklist');
       const practiceItems = parsed.quiz.questions.filter((q) => q.kind === 'checklist');
       const now = Date.now();
+      let createdQuiz: StudyQuiz | null = null;
 
       if (mcItems.length > 0) {
-        const createdQuiz: StudyQuiz = {
+        createdQuiz = {
           id: generateStudyId('qz'),
           ...parsed.quiz,
           questions: mcItems,
@@ -573,113 +579,26 @@ export const StudyQuizPanel: React.FC<Props> = ({
         handleSavePdfMetadataToLibrary();
       }
 
+      setPdfFile(null);
+      setPdfTotalPages(0);
       setGenText('');
-      setSubView(mcItems.length > 0 ? 'list' : 'generator');
-      const msgParts: string[] = [];
-      if (mcItems.length > 0) msgParts.push(`${mcItems.length} soal PG (A–E)`);
-      if (practiceItems.length > 0) msgParts.push(`${practiceItems.length} tugas Lab Praktek`);
-      onNotify(`Berhasil membuat ${msgParts.join(' & ')} dengan verifikasi sumber!`);
+      setExtractedRange(null);
+
+      if (createdQuiz) {
+        onNotify('Soal & kunci jawaban terverifikasi Google siap dikerjakan!');
+        startQuizRun(createdQuiz, 'practice');
+      } else {
+        setSubView('generator');
+        onNotify(`${practiceItems.length} tugas Lab Praktek berhasil dibuat!`);
+      }
     } catch (err) {
       setGenError(
-        err instanceof Error ? err.message : 'Layanan generator belum tersedia. Gunakan Import JSON Manual.',
+        err instanceof Error
+          ? err.message
+          : 'Belum berhasil memproses PDF saat ini. Coba lagi beberapa saat lagi.',
       );
     } finally {
       setGenLoading(false);
-    }
-  };
-
-  const handleCopyFallbackPrompt = async () => {
-    if (!subject) return;
-    const pageRangeLabel = formatPageRangeLabel(pdfFromPage, pdfToPage);
-    const promptText = buildFallbackExtractionPrompt({
-      subjectName: subject.name,
-      docTitle: genDocTitle.trim() || `Materi ${subject.name}`,
-      pageRangeLabel,
-      inputType: genInputType,
-      questionCount: genQCount,
-      difficulty: genDiff,
-      outputMode: genOutputMode,
-      extractedText: genText,
-    });
-    try {
-      await navigator.clipboard.writeText(promptText);
-      onNotify('Prompt ekstraksi disalin! Tempel hasil JSON ke tab Import JSON.');
-    } catch {
-      onNotify('Gagal menyalin otomatis. Pilih teks secara manual.');
-    }
-  };
-
-  const handleExtractLocalBankQuestions = async () => {
-    if (!subject) {
-      onNotify('Buat atau pilih pelajaran terlebih dahulu.');
-      onOpenSubjects?.();
-      return;
-    }
-    if (localBankPreview.length === 0) {
-      onNotify('Tidak ditemukan pola pilihan ganda A–E pada teks PDF ini.');
-      return;
-    }
-
-    let resolvedQuestions = applyAnswerKeysToQuestions(
-      localBankPreview,
-      parseAnswerKeyMapFromText(genText),
-    );
-    if (pdfFile && resolvedQuestions.some((item) => !item.hasEmbeddedKey)) {
-      try {
-        const scannedKeyMap = await scanPdfForAnswerKeys(pdfFile);
-        if (scannedKeyMap.size > 0) {
-          resolvedQuestions = applyAnswerKeysToQuestions(resolvedQuestions, scannedKeyMap);
-        }
-      } catch {
-        // Ignore scan error so extraction still succeeds cleanly
-      }
-    }
-
-    const now = Date.now();
-    const createdQuiz: StudyQuiz = {
-      id: generateStudyId('qz'),
-      subjectId: subject.id,
-      title: genDocTitle.trim() ? `${genDocTitle.trim()} (Ekstrak PDF)` : `Latihan ${subject.name}`,
-      sourceType: 'pdf_bank',
-      sourceDocTitle: genDocTitle.trim() || pdfFile?.name || `Materi ${subject.name}`,
-      difficulty: genDiff,
-      questions: resolvedQuestions.map((item) => ({
-        id: item.id,
-        prompt: item.prompt,
-        topic: item.topic,
-        options: item.options,
-        correctOptionId: item.correctOptionId,
-        explanation: item.explanation,
-        pdfPageRef: item.pdfPageRef,
-        verifyBadge: item.verifyBadge,
-        conflictNote: item.conflictNote,
-        citations: [],
-        difficulty: genDiff,
-        kind: 'multiple_choice',
-      })),
-      createdAtMs: now,
-      updatedAtMs: now,
-    };
-    onUpsertQuiz(createdQuiz);
-    setActiveQuiz(createdQuiz);
-    if (pdfFile && onUpsertDoc) {
-      handleSavePdfMetadataToLibrary();
-    }
-    setGenError('');
-    setBackendFallback(false);
-    setSubView('list');
-    const embeddedKeys = resolvedQuestions.filter((q) => q.hasEmbeddedKey).length;
-    const unkeyedCount = resolvedQuestions.length - embeddedKeys;
-    onNotify(
-      embeddedKeys > 0 && unkeyedCount === 0
-        ? `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E (${embeddedKeys} kunci otomatis cocok dari PDF).`
-        : embeddedKeys > 0
-          ? `Berhasil mengekstrak ${resolvedQuestions.length} soal (${embeddedKeys} kunci otomatis dari PDF, ${unkeyedCount} perlu dicek dan tidak akan dinilai salah).`
-          : `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E dari PDF! Kunci belum ditemukan di PDF sehingga tidak akan dinilai salah.`,
-    );
-    // Auto-verify extracted keys via Google Search when user is signed in and backend is live
-    if (auth.currentUser && createdQuiz.questions.length > 0) {
-      void verifyQuestionsWithGoogle(createdQuiz, undefined, {silentIfOffline: true});
     }
   };
 
@@ -740,7 +659,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
         if (!contentType.includes('application/json')) {
           if (opts?.silentIfOffline) return;
           throw new Error(
-            'Server verifikasi Google (/api/verify-quiz) belum aktif di alamat ini. Buka aplikasi dari versi server atau atur VITE_QUIZ_API_URL.',
+            'Verifikasi otomatis Google belum aktif di alamat halaman ini. Buka Bindexel dari tautan aplikasi utama yang sudah terhubung ke server agar jawaban diverifikasi otomatis.',
           );
         }
         const data = (await resp.json()) as {error?: string; results?: VerifiedQuizKeyResult[]};
@@ -882,63 +801,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
     onNotify('Soal tersimpan (opsi A–E, kunci terikat ID opsi).');
   };
 
-  const handleImportJson = () => {
-    if (!subject) return;
-    const parsed = parseImportedQuizJson(importJson, subject.id);
-    if (!parsed.ok) {
-      setImportError(parsed.error);
-      return;
-    }
-    setImportError('');
-    const now = Date.now();
-    const mcItems = parsed.quiz.questions.filter((q) => q.kind !== 'checklist');
-    const practiceItems = parsed.quiz.questions.filter((q) => q.kind === 'checklist');
-    if (mcItems.length > 0) {
-      onUpsertQuiz({
-        id: generateStudyId('qz'),
-        ...parsed.quiz,
-        questions: mcItems,
-        createdAtMs: now,
-        updatedAtMs: now,
-      });
-    }
-    if (practiceItems.length > 0 && onUpsertLab) {
-      practiceItems.forEach((p, idx) => {
-        onUpsertLab({
-          id: generateStudyId('lab'),
-          subjectId: subject.id,
-          title: p.prompt.slice(0, 100),
-          description: p.explanation || `Tugas praktek dari ${parsed.quiz.title}`,
-          steps: (p.checklistHint && p.checklistHint.length > 0 ? p.checklistHint : [p.prompt]).map((label, sIdx) => ({
-            id: `imp_step_${now}_${idx}_${sIdx}`,
-            label,
-            done: false,
-          })),
-          notes: '',
-          resultUrl: '',
-          completed: false,
-          createdAtMs: now + idx,
-          updatedAtMs: now + idx,
-        });
-      });
-    }
-    setImportJson('');
-    setSubView('list');
-    onNotify(`Paket "${parsed.quiz.title}" (${mcItems.length} soal PG${practiceItems.length ? ` + ${practiceItems.length} praktek` : ''}) berhasil diimpor!`);
-  };
-
-  const handleExportJson = (quiz: StudyQuiz) => {
-    const json = exportQuizToJsonString(quiz);
-    const blob = new Blob([json], {type: 'application/json'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${quiz.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify('Paket soal JSON berhasil diekspor.');
-  };
-
   const handleSpeak = (text: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
@@ -1038,7 +900,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
           >
             <option value="manual">Manual</option>
             <option value="cocok_pdf">Cocok PDF</option>
-            <option value="didukung_google">Didukung Google</option>
+            <option value="didukung_google">Terverifikasi Google</option>
             <option value="perlu_dicek">Perlu Dicek</option>
           </select>
         </div>
@@ -1206,20 +1068,12 @@ export const StudyQuizPanel: React.FC<Props> = ({
                     disabled={verifyingQuestionId === q.id || verifyingQuizId === activeQuiz.id}
                     onClick={() => void verifyQuestionsWithGoogle(activeQuiz, [q])}
                     className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
-                    title="Verifikasi kunci soal ini dari Google Search"
+                    title="Verifikasi kunci soal ini otomatis lewat Google Search"
                   >
                     <Sparkles className="h-3 w-3" />
                     {verifyingQuestionId === q.id ? 'Mengecek...' : 'Verifikasi Google'}
                   </button>
                 )}
-                <a
-                  href={`https://www.google.com/search?q=${encodeURIComponent(q.prompt.slice(0, 120))}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-(--bx-border) px-2 py-1 text-[11px] font-bold text-(--bx-accent)"
-                >
-                  <Search className="h-3 w-3" /> Cek Google
-                </a>
                 {activeQuiz.id !== 'mistake_drill_temp' && (
                   <button
                     type="button"
@@ -1640,14 +1494,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
                           {verifyingQuestionId === q.id ? 'Mengecek...' : 'Verifikasi Google'}
                         </button>
                       )}
-                      <a
-                        href={`https://www.google.com/search?q=${encodeURIComponent(q.prompt.slice(0, 120))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-(--bx-border) bg-(--bx-surface) px-2 py-1 text-[11px] font-bold text-(--bx-accent)"
-                      >
-                        <Search className="h-3 w-3" /> Cek di Google
-                      </a>
                       {activeQuiz.id !== 'mistake_drill_temp' && (
                         <button
                           type="button"
@@ -1758,7 +1604,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
     );
   }
 
-  // ---------- LIST + GENERATOR + MANUAL + IMPORT ----------
+  // ---------- LIST + UPLOAD PDF + MANUAL ----------
   const totalBankPages = Math.max(1, Math.ceil(subjectQuizzes.length / PAGE_SIZE));
   const visibleQuizzes = subjectQuizzes.slice((bankPage - 1) * PAGE_SIZE, bankPage * PAGE_SIZE);
 
@@ -1769,10 +1615,9 @@ export const StudyQuizPanel: React.FC<Props> = ({
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              {id: 'generator', label: 'Generator PDF'},
+              {id: 'generator', label: 'Upload PDF'},
               {id: 'list', label: `Bank Soal (${subjectQuizzes.length})`},
               {id: 'manual', label: 'Buat Manual (A–E)'},
-              {id: 'import', label: 'Import JSON'},
             ] as const
           ).map((tab) => (
             <button
@@ -1844,7 +1689,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
             <div className="bindexel-card rounded-3xl p-8 text-center space-y-3">
               <p className="text-sm font-bold">Belum ada paket soal di pelajaran ini</p>
               <p className="text-xs text-(--bx-muted)">
-                Upload PDF materi/bank soal untuk membuat pilihan ganda A–E otomatis, buat manual, atau impor file JSON.
+                Upload PDF materi atau bank soal agar materi PDF dan Google Search berkolaborasi menyusun soal serta kunci jawaban yang benar secara otomatis.
               </p>
               <button
                 type="button"
@@ -1897,14 +1742,6 @@ export const StudyQuizPanel: React.FC<Props> = ({
                     className="rounded-xl border border-(--bx-border) px-3 py-1.5 text-xs font-bold cursor-pointer"
                   >
                     Simulasi Ujian
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportJson(qz)}
-                    className="rounded-xl border border-(--bx-border) p-1.5 text-(--bx-muted) cursor-pointer"
-                    title="Ekspor JSON"
-                  >
-                    <Download className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
@@ -2013,39 +1850,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
         </form>
       )}
 
-      {/* JSON Import */}
-      {subView === 'import' && (
-        <div className="bindexel-card rounded-3xl p-5 space-y-3">
-          <h4 className="text-sm font-extrabold">Import Paket Soal JSON</h4>
-          <p className="text-xs text-(--bx-muted)">Cocok untuk berbagi paket kuis antar teman, hasil prompt eksternal, atau cadangan bank soal.</p>
-          {importError && <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-600">{importError}</p>}
-          <label className="inline-flex items-center gap-1.5 rounded-xl border border-(--bx-border) px-3 py-1.5 text-xs font-bold cursor-pointer">
-            <Upload className="h-3.5 w-3.5" /> Pilih File .json
-            <input
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                setImportJson(await f.text());
-              }}
-            />
-          </label>
-          <textarea
-            rows={8}
-            value={importJson}
-            onChange={(e) => setImportJson(e.target.value)}
-            placeholder='{"title":"Paket Latihan","questions":[{"prompt":"...","options":[{"id":"opt_1","text":"Opsi A"},{"id":"opt_2","text":"Opsi B"},{"id":"opt_3","text":"Opsi C"},{"id":"opt_4","text":"Opsi D"},{"id":"opt_5","text":"Opsi E"}],"correctOptionId":"opt_2","explanation":"..."}]}'
-            className="w-full rounded-2xl border border-(--bx-border) bg-(--bx-surface-2) p-3 font-mono text-xs"
-          />
-          <button type="button" onClick={handleImportJson} className="rounded-xl bg-(--bx-accent) px-5 py-2 text-xs font-bold text-white cursor-pointer">
-            Validasi & Impor
-          </button>
-        </div>
-      )}
-
-      {/* REAL PDF UPLOAD -> AUTO QUIZ GENERATOR (A–E + GOOGLE SEARCH GROUNDING) */}
+      {/* REAL PDF UPLOAD -> COLLABORATIVE PDF + GOOGLE SEARCH AUTO QUIZ */}
       {subView === 'generator' && (
         <div className="space-y-4">
           <div className="bindexel-card rounded-3xl p-5 space-y-4">
@@ -2053,10 +1858,10 @@ export const StudyQuizPanel: React.FC<Props> = ({
               <div>
                 <h4 className="text-base font-extrabold flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-(--bx-accent)" />
-                  Upload PDF → Generator Soal Otomatis (A–E)
+                  Upload PDF → Soal & Kunci Terverifikasi Google
                 </h4>
                 <p className="text-xs text-(--bx-muted) mt-0.5">
-                  File PDF dibaca langsung di perangkatmu (tidak diunggah mentah ke Firestore). Soal diverifikasi lewat pencarian Google & dilengkapi pembahasan akhir.
+                  Cukup pilih file PDF. Materi PDF dan referensi Google Search langsung berkolaborasi menyusun soal, kunci jawaban benar, serta pembahasannya secara otomatis.
                 </p>
               </div>
               {!aiGate.allowed && (
@@ -2105,6 +1910,11 @@ export const StudyQuizPanel: React.FC<Props> = ({
                   <p className="text-xs text-(--bx-muted)">
                     {(pdfFile.size / 1024 / 1024).toFixed(2)} MB · {pdfTotalPages} halaman terdeteksi
                   </p>
+                  {!pdfScanWarning && (
+                    <p className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300 pt-0.5">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Siap diproses bersama Google Search
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="mt-2 space-y-1">
@@ -2162,11 +1972,11 @@ export const StudyQuizPanel: React.FC<Props> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleReExtractRange()}
+                  onClick={() => void handleApplyPageRange()}
                   disabled={pdfExtracting}
                   className="rounded-xl border border-(--bx-accent)/40 bg-(--bx-surface) px-3 py-1.5 text-xs font-bold text-(--bx-accent) cursor-pointer"
                 >
-                  {pdfExtracting ? 'Mengekstrak...' : 'Ekstrak Rentang Ini'}
+                  {pdfExtracting ? 'Membaca...' : 'Gunakan Halaman Ini'}
                 </button>
               </div>
             )}
@@ -2187,8 +1997,8 @@ export const StudyQuizPanel: React.FC<Props> = ({
                   onChange={(e) => setGenInputType(e.target.value as 'pdf_material' | 'pdf_bank')}
                   className="w-full rounded-xl border border-(--bx-border) bg-(--bx-surface-2) px-3 py-2 text-xs font-semibold"
                 >
-                  <option value="pdf_material">PDF Materi (Buat soal & tugas baru)</option>
-                  <option value="pdf_bank">PDF Bank Soal (Ekstrak & cek kunci)</option>
+                  <option value="pdf_material">PDF Materi (Buat soal & pembahasan baru)</option>
+                  <option value="pdf_bank">PDF Bank Soal (Ambil soal & verifikasi kunci via Google)</option>
                 </select>
               </div>
               <div className="space-y-1">
@@ -2259,52 +2069,15 @@ export const StudyQuizPanel: React.FC<Props> = ({
               className="w-full rounded-xl border border-(--bx-border) bg-(--bx-surface-2) px-3 py-2 text-xs font-semibold"
             />
 
-            <textarea
-              rows={6}
-              value={genText}
-              onChange={(e) => setGenText(e.target.value)}
-              placeholder="Hasil ekstraksi teks PDF akan muncul otomatis di sini (kamu juga bisa menempel teks materi secara manual)."
-              className="w-full rounded-2xl border border-(--bx-border) bg-(--bx-surface-2) p-3 text-xs leading-relaxed"
-            />
-
             {genError && (
-              <div className="rounded-2xl bg-amber-500/15 px-3.5 py-3 text-xs font-semibold text-amber-900 dark:text-amber-100 space-y-2">
+              <div className="rounded-2xl bg-amber-500/15 px-3.5 py-3 text-xs font-semibold text-amber-900 dark:text-amber-100 leading-relaxed">
                 <p>{genError}</p>
-                {backendFallback && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {localBankPreview.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleExtractLocalBankQuestions()}
-                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" /> Ekstrak {localBankPreview.length} Soal A–E dari PDF (Lokal)
-                      </button>
-                    )}
-                    {genText.trim().length >= 120 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyFallbackPrompt()}
-                        className="inline-flex items-center gap-1 rounded-xl bg-(--bx-surface) border border-(--bx-border) px-3 py-1.5 text-[11px] font-bold text-(--bx-text) cursor-pointer"
-                      >
-                        <ClipboardCopy className="h-3.5 w-3.5" /> Salin Prompt Ekstraksi
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSubView('import')}
-                      className="inline-flex items-center gap-1 rounded-xl bg-(--bx-accent) px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
-                    >
-                      <Upload className="h-3.5 w-3.5" /> Buka Import JSON Manual
-                    </button>
-                  </div>
-                )}
               </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-(--bx-muted)">
-                {genText.length.toLocaleString('id-ID')} / 45.000 karakter · Hanya menyimpan hasil soal JSON (hemat kuota Firestore)
+                File PDF diproses privat di perangkatmu · Jawaban diverifikasi otomatis via Google Search
               </span>
               <button
                 type="button"
@@ -2314,7 +2087,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
-                  {genLoading ? 'Menganalisis & Cek Google...' : `Analisis & Buat ${genQCount} Soal`}
+                  {genLoading ? 'Memproses PDF & Google...' : 'Buat Soal & Kunci Terverifikasi'}
                 </span>
               </button>
             </div>
