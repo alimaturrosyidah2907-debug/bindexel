@@ -213,3 +213,29 @@ test('hasEditConflict and validateExtractedPdfText catch stale edits and scanned
   assert.equal(validateExtractedPdfText('Pendek').ok, false);
   assert.equal(validateExtractedPdfText('A'.repeat(200)).ok, true);
 });
+
+test('gradeQuizAttempt skips unkeyed questions from wrongQuestions and tracks unkeyedCount', () => {
+  const questions: StudyQuestion[] = [
+    {
+      id: 'q_unkeyed',
+      prompt: 'Nilai utama integritas ASN?',
+      topic: 'TWK',
+      options: [
+        {id: 'opt_1', text: 'Bertanggung jawab'},
+        {id: 'opt_2', text: 'Kejujuran'},
+      ],
+      correctOptionId: '',
+      explanation: 'Belum ada kunci terverifikasi.',
+      verifyBadge: 'perlu_dicek',
+      citations: [],
+      difficulty: 'sedang',
+    },
+  ];
+  const graded = gradeQuizAttempt(questions, {q_unkeyed: 'opt_2'});
+  assert.equal(graded.totalCount, 0);
+  assert.equal(graded.correctCount, 0);
+  assert.equal(graded.unkeyedCount, 1);
+  assert.equal(graded.scorePercent, 0);
+  assert.equal(graded.wrongQuestions.length, 0);
+  assert.equal(graded.topicStats.length, 0);
+});

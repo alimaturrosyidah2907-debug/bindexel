@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyAnswerKeysToQuestions,
   buildFallbackExtractionPrompt,
   clampPageRange,
   formatPageRangeLabel,
   getOptionLetter,
   MAX_PDF_PAGES_PER_BATCH,
+  parseAnswerKeyMapFromText,
   parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
 } from './quizHelpers';
@@ -138,17 +140,42 @@ test('parseBankQuestionsFromText extracts real A-E questions from collapsed Indo
   assert.equal(extracted.length, 3);
 
   assert.equal(extracted[0].options.length, 5);
+  assert.equal(extracted[0].questionNumber, 5);
   assert.equal(extracted[0].pdfPageRef, 'Hal. 1');
   assert.ok(extracted[0].prompt.includes('prinsip-prinsip'));
   assert.equal(extracted[0].verifyBadge, 'perlu_dicek');
   assert.equal(extracted[0].hasEmbeddedKey, false);
+  assert.equal(extracted[0].correctOptionId, '');
 
   assert.ok(extracted[1].prompt.includes('nasionalisme'));
+  assert.equal(extracted[1].questionNumber, 6);
   assert.equal(extracted[1].hasEmbeddedKey, true);
   assert.equal(extracted[1].verifyBadge, 'cocok_pdf');
   assert.equal(extracted[1].correctOptionId, extracted[1].options[3].id);
 
+  assert.equal(extracted[2].questionNumber, 8);
   assert.equal(extracted[2].pdfPageRef, 'Hal. 2');
   assert.equal(extracted[2].options[3].text, 'Kejujuran');
+  assert.equal(extracted[2].correctOptionId, '');
+});
+
+test('parseAnswerKeyMapFromText and applyAnswerKeysToQuestions attach real PDF keys automatically', () => {
+  const sampleTwk = [
+    '[Halaman 2]',
+    '8 Nilai utama integritas yang harus dimiliki ASN sebagai pelayan publik adalah .... A. Bertanggung jawab B. Kepedulian C. Disiplin D. Kejujuran E. Rela berkorban',
+  ].join('\n');
+  const extracted = parseBankQuestionsFromText(sampleTwk, {defaultTopic: 'TWK', maxQuestions: 10});
+  assert.equal(extracted[0].correctOptionId, '');
+
+  const keyPageText = 'PEMBAHASAN DAN KUNCI JAWABAN\n1. A 5. E 8. D 9. B';
+  const keyMap = parseAnswerKeyMapFromText(keyPageText);
+  assert.equal(keyMap.get(8), 'D');
+  assert.equal(keyMap.get(5), 'E');
+
+  const matched = applyAnswerKeysToQuestions(extracted, keyMap);
+  assert.equal(matched[0].hasEmbeddedKey, true);
+  assert.equal(matched[0].verifyBadge, 'cocok_pdf');
+  assert.equal(matched[0].correctOptionId, matched[0].options[3].id);
+  assert.equal(matched[0].conflictNote, undefined);
 });
 

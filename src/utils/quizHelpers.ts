@@ -92,6 +92,7 @@ export function buildFallbackExtractionPrompt(opts: {
 
 export interface ParsedLocalQuestion {
   id: string;
+  questionNumber?: number;
   prompt: string;
   topic: string;
   options: Array<{id: string; text: string}>;
@@ -104,8 +105,61 @@ export interface ParsedLocalQuestion {
 }
 
 /**
+ * Parse embedded PDF answer key sections (e.g. "Kunci Jawaban: 1. D 2. A 8) D").
+ * Returns a map of questionNumber -> uppercase option letter ('A'..'E').
+ */
+export function parseAnswerKeyMapFromText(rawText: string): Map<number, string> {
+  const keyMap = new Map<number, string>();
+  // Focus on slices after "KUNCI JAWABAN" or "PEMBAHASAN" if present
+  const sectionRegex = /(?:kunci\s+jawaban|kunci|pembahasan\s+dan\s+kunci)/gi;
+  let searchText = '';
+  let m: RegExpExecArray | null;
+  while ((m = sectionRegex.exec(rawText)) !== null) {
+    searchText += `${rawText.slice(m.index, m.index + 8000)}\n`;
+  }
+  const target = searchText.trim() ? searchText : '';
+  if (!target) return keyMap;
+
+  // Match "1. D", "8) D", "No. 8: D", "12 - B", "15 D"
+  const pairRegex = /(?:no\.?\s*)?(\d{1,3})\s*[.):\-–]\s*([A-E])\b/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = pairRegex.exec(target)) !== null) {
+    const num = Number(pm[1]);
+    const letter = pm[2].toUpperCase();
+    if (Number.isFinite(num) && num >= 1 && num <= 200 && !keyMap.has(num)) {
+      keyMap.set(num, letter);
+    }
+  }
+  return keyMap;
+}
+
+/** Apply matched PDF answer keys to extracted questions by question number. */
+export function applyAnswerKeysToQuestions(
+  questions: ParsedLocalQuestion[],
+  keyMap: Map<number, string>,
+): ParsedLocalQuestion[] {
+  if (keyMap.size === 0) return questions;
+  return questions.map((q) => {
+    if (q.hasEmbeddedKey || !q.questionNumber) return q;
+    const letter = keyMap.get(q.questionNumber);
+    if (!letter) return q;
+    const idx = letter.charCodeAt(0) - 65;
+    const matchedOpt = q.options[idx];
+    if (!matchedOpt) return q;
+    return {
+      ...q,
+      correctOptionId: matchedOpt.id,
+      hasEmbeddedKey: true,
+      verifyBadge: 'cocok_pdf',
+      conflictNote: undefined,
+      explanation: `Kunci jawaban terbaca otomatis dari bagian Kunci Jawaban PDF (${q.questionNumber}. ${letter}).`,
+    };
+  });
+}
+
+/**
  * Deterministic client-side parser for PDF Bank Soal text containing A..D/E options.
- * Extracts only literal questions & options from the user's PDF (no fabricated content).
+ * Extracts only literal questions & options from the user's PDF (never guesses fake keys).
  */
 export function parseBankQuestionsFromText(
   rawText: string,
@@ -196,7 +250,7 @@ export function parseBankQuestionsFromText(
       .replace(/^(?:Kunci(?:\s+Jawaban)?|Jawaban)\s*[:=]\s*[A-E]\b[.;,\s]*/i, '')
       .trim();
 
-    // Strip leading option remnant (e.g. "D. Sosial E. Budaya 5 ") if first match started mid-file
+    let detectedQuestionNumber: number | undefined;
     const trailingNumRegex = /(?:^|\s)(\d{1,3})[.)]?\s+(?=[A-Z"“])/g;
     let lastNumStart = -1;
     let lastNumEnd = -1;
@@ -204,6 +258,7 @@ export function parseBankQuestionsFromText(
     while ((nMatch = trailingNumRegex.exec(promptCandidate)) !== null) {
       lastNumStart = nMatch.index;
       lastNumEnd = nMatch.index + nMatch[0].length;
+      detectedQuestionNumber = Number(nMatch[1]);
     }
     if (lastNumStart >= 0 && lastNumEnd < promptCandidate.length) {
       promptCandidate = promptCandidate.slice(lastNumEnd).trim();
@@ -213,7 +268,6 @@ export function parseBankQuestionsFromText(
       .map((t) => (t ? cleanPiece(t).replace(/\s+(?:TRY\s*OUT|TES\s+WAWASAN|LATIHAN\s+SOAL|BAB\s+\d+)\b[\s\S]*$/i, '').trim() : ''))
       .filter(Boolean);
 
-    // Strip trailing embedded question number from last option if regex overshot
     if (optTexts.length >= 4) {
       const lastIdx = optTexts.length - 1;
       optTexts[lastIdx] = optTexts[lastIdx]
@@ -232,7 +286,7 @@ export function parseBankQuestionsFromText(
       // Look ahead slightly for "Kunci: X" right after this block
       const afterSlice = fullText.slice(blockRegex.lastIndex, blockRegex.lastIndex + 40);
       const keyMatch = /^\s*(?:Kunci(?:\s+Jawaban)?|Jawaban)\s*[:=]\s*([A-E])\b/i.exec(afterSlice);
-      let correctOptionId = options[0].id;
+      let correctOptionId = '';
       let hasEmbeddedKey = false;
       if (keyMatch) {
         const kIdx = keyMatch[1].toUpperCase().charCodeAt(0) - 65;
@@ -244,6 +298,7 @@ export function parseBankQuestionsFromText(
 
       results.push({
         id: `q_local_${qIdx}`,
+        questionNumber: detectedQuestionNumber,
         prompt: promptCandidate.slice(0, 1200),
         topic: defaultTopic,
         options,
@@ -251,12 +306,12 @@ export function parseBankQuestionsFromText(
         hasEmbeddedKey,
         explanation: hasEmbeddedKey
           ? `Kunci terbaca langsung dari teks PDF (${keyMatch![1].toUpperCase()}).`
-          : 'Diekstrak langsung dari file PDF (kunci jawaban belum terdeteksi otomatis di teks). Gunakan tombol "Cek di Google" atau "Edit" untuk memastikan kunci & pembahasan.',
+          : 'Belum ada kunci terdeteksi dari teks PDF. Kamu bisa klik opsi untuk menyimpan pilihan, lalu tekan "Jadikan Jawaban Ini Kunci" setelah cek Google atau klik Edit.',
         pdfPageRef: getPageAt(optStart),
         verifyBadge: hasEmbeddedKey ? 'cocok_pdf' : 'perlu_dicek',
         conflictNote: hasEmbeddedKey
           ? undefined
-          : 'Belum ada kunci terverifikasi otomatis dari PDF ini. Klik "Edit" untuk menetapkan kunci benar atau "Cek di Google".',
+          : 'Belum ada kunci jawaban terverifikasi pada soal ini (tidak akan dinilai salah).',
       });
     }
 

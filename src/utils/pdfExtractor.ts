@@ -93,3 +93,37 @@ export async function extractTextFromPdfFile(
     await loadingTask.destroy();
   }
 }
+
+/**
+ * Scan the entire uploaded PDF locally for answer-key sections ("Kunci Jawaban" / "Pembahasan").
+ * Returns a map of questionNumber -> uppercase letter ('A'..'E'). Never uploads PDF binary anywhere.
+ */
+export async function scanPdfForAnswerKeys(file: File, maxScanPages = 60): Promise<Map<number, string>> {
+  const {parseAnswerKeyMapFromText} = await import('./quizHelpers');
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({data: new Uint8Array(arrayBuffer)});
+  const doc = await loadingTask.promise;
+  try {
+    const pageLimit = Math.min(doc.numPages, maxScanPages);
+    const keyChunks: string[] = [];
+    for (let pageNum = 1; pageNum <= pageLimit; pageNum++) {
+      const page = await doc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const lines: string[] = [];
+      for (const item of textContent.items) {
+        if ('str' in item && typeof item.str === 'string' && item.str.trim()) {
+          lines.push(item.str);
+        }
+      }
+      const joined = lines.join(' ').replace(/\s+/g, ' ').trim();
+      if (/kunci\s*jawaban|pembahasan|\bkunci\b/i.test(joined)) {
+        keyChunks.push(joined);
+      }
+    }
+    if (keyChunks.length === 0) return new Map();
+    return parseAnswerKeyMapFromText(keyChunks.join('\n'));
+  } finally {
+    await loadingTask.destroy();
+  }
+}
+

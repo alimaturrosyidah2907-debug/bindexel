@@ -266,11 +266,14 @@ export function gradeQuizAttempt(
 ): {
   correctCount: number;
   totalCount: number;
+  unkeyedCount: number;
   scorePercent: number;
   wrongQuestions: Array<{question: StudyQuestion; selectedOptionId: string; selectedOptionText: string; correctOptionText: string}>;
   topicStats: Array<{topic: string; correct: number; total: number}>;
 } {
-  const gradable = questions.filter((q) => q.kind !== 'checklist' && q.options.length > 0);
+  const allChoice = questions.filter((q) => q.kind !== 'checklist' && q.options.length > 0);
+  const gradable = allChoice.filter((q) => Boolean(q.correctOptionId) && q.options.some((o) => o.id === q.correctOptionId));
+  const unkeyedCount = allChoice.length - gradable.length;
   let correctCount = 0;
   const wrongQuestions: Array<{question: StudyQuestion; selectedOptionId: string; selectedOptionText: string; correctOptionText: string}> = [];
   const topicMap = new Map<string, {correct: number; total: number}>();
@@ -306,7 +309,7 @@ export function gradeQuizAttempt(
     total: stat.total,
   }));
 
-  return {correctCount, totalCount, scorePercent, wrongQuestions, topicStats};
+  return {correctCount, totalCount, unkeyedCount, scorePercent, wrongQuestions, topicStats};
 }
 
 export function buildWeaknessMap(
@@ -447,7 +450,11 @@ export function parseImportedQuizJson(
 
     if (options.length < 2) continue;
     const rawCorrectId = typeof q.correctOptionId === 'string' ? q.correctOptionId.trim() : '';
-    const validCorrect = options.some((o) => o.id === rawCorrectId) ? rawCorrectId : options[0].id;
+    const validCorrect = options.some((o) => o.id === rawCorrectId)
+      ? rawCorrectId
+      : q.verifyBadge === 'perlu_dicek' && !rawCorrectId
+        ? ''
+        : options[0].id;
 
     const citations = Array.isArray(q.citations)
       ? q.citations

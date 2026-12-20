@@ -45,6 +45,7 @@ import type {
 import {toDateKey} from '../../utils/analytics';
 import {checkStudyFeature} from '../../utils/featureGate';
 import {
+  applyAnswerKeysToQuestions,
   buildFallbackExtractionPrompt,
   clampPageRange,
   formatPageRangeLabel,
@@ -52,10 +53,11 @@ import {
   MAX_PDF_PAGES_PER_BATCH,
   MAX_QUIZ_QUESTIONS,
   MIN_QUIZ_QUESTIONS,
+  parseAnswerKeyMapFromText,
   parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
 } from '../../utils/quizHelpers';
-import {extractTextFromPdfFile, inspectPdfFile} from '../../utils/pdfExtractor';
+import {extractTextFromPdfFile, inspectPdfFile, scanPdfForAnswerKeys} from '../../utils/pdfExtractor';
 import {
   exportQuizToJsonString,
   formatCountdown,
@@ -323,20 +325,22 @@ export const StudyQuizPanel: React.FC<Props> = ({
     setFocusMode(false);
     setSubView('result');
 
-    onSaveAttempt({
-      id: generateStudyId('att'),
-      subjectId: activeQuiz.subjectId,
-      quizId: activeQuiz.id,
-      quizTitle: activeQuiz.title,
-      mode,
-      date: toDateKey(),
-      scorePercent: graded.scorePercent,
-      correctCount: graded.correctCount,
-      totalCount: graded.totalCount,
-      durationSec,
-      topicBreakdown: graded.topicStats.map((t) => ({...t, avgSec: avgPerQ})),
-      createdAtMs: Date.now(),
-    });
+    if (graded.totalCount > 0) {
+      onSaveAttempt({
+        id: generateStudyId('att'),
+        subjectId: activeQuiz.subjectId,
+        quizId: activeQuiz.id,
+        quizTitle: activeQuiz.title,
+        mode,
+        date: toDateKey(),
+        scorePercent: graded.scorePercent,
+        correctCount: graded.correctCount,
+        totalCount: graded.totalCount,
+        durationSec,
+        topicBreakdown: graded.topicStats.map((t) => ({...t, avgSec: avgPerQ})),
+        createdAtMs: Date.now(),
+      });
+    }
 
     if (graded.wrongQuestions.length > 0) {
       const now = Date.now();
@@ -358,7 +362,13 @@ export const StudyQuizPanel: React.FC<Props> = ({
       }));
       onRecordMistakes(mistakeItems);
     }
-    onNotify(`Selesai! Skor ${graded.scorePercent}% (${graded.correctCount}/${graded.totalCount}).`);
+    if (graded.totalCount === 0 && graded.unkeyedCount > 0) {
+      onNotify(`Selesai! ${graded.unkeyedCount} soal belum memiliki kunci terverifikasi (tidak dinilai salah).`);
+    } else if (graded.unkeyedCount > 0) {
+      onNotify(`Selesai! Skor ${graded.scorePercent}% (${graded.correctCount}/${graded.totalCount}) · ${graded.unkeyedCount} soal belum berkunci dilewati.`);
+    } else {
+      onNotify(`Selesai! Skor ${graded.scorePercent}% (${graded.correctCount}/${graded.totalCount}).`);
+    }
   };
 
   const handleSelectedPdfFile = async (file: File | null) => {
@@ -592,7 +602,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
     }
   };
 
-  const handleExtractLocalBankQuestions = () => {
+  const handleExtractLocalBankQuestions = async () => {
     if (!subject) {
       onNotify('Buat atau pilih pelajaran terlebih dahulu.');
       onOpenSubjects?.();
@@ -602,6 +612,22 @@ export const StudyQuizPanel: React.FC<Props> = ({
       onNotify('Tidak ditemukan pola pilihan ganda A–E pada teks PDF ini.');
       return;
     }
+
+    let resolvedQuestions = applyAnswerKeysToQuestions(
+      localBankPreview,
+      parseAnswerKeyMapFromText(genText),
+    );
+    if (pdfFile && resolvedQuestions.some((item) => !item.hasEmbeddedKey)) {
+      try {
+        const scannedKeyMap = await scanPdfForAnswerKeys(pdfFile);
+        if (scannedKeyMap.size > 0) {
+          resolvedQuestions = applyAnswerKeysToQuestions(resolvedQuestions, scannedKeyMap);
+        }
+      } catch {
+        // Ignore scan error so extraction still succeeds cleanly
+      }
+    }
+
     const now = Date.now();
     const createdQuiz: StudyQuiz = {
       id: generateStudyId('qz'),
@@ -610,7 +636,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
       sourceType: 'pdf_bank',
       sourceDocTitle: genDocTitle.trim() || pdfFile?.name || `Materi ${subject.name}`,
       difficulty: genDiff,
-      questions: localBankPreview.map((item) => ({
+      questions: resolvedQuestions.map((item) => ({
         id: item.id,
         prompt: item.prompt,
         topic: item.topic,
@@ -635,12 +661,47 @@ export const StudyQuizPanel: React.FC<Props> = ({
     setGenError('');
     setBackendFallback(false);
     setSubView('list');
-    const embeddedKeys = localBankPreview.filter((q) => q.hasEmbeddedKey).length;
+    const embeddedKeys = resolvedQuestions.filter((q) => q.hasEmbeddedKey).length;
+    const unkeyedCount = resolvedQuestions.length - embeddedKeys;
     onNotify(
-      embeddedKeys > 0
-        ? `Berhasil mengekstrak ${localBankPreview.length} soal A–E dari PDF (${embeddedKeys} kunci terdeteksi).`
-        : `Berhasil mengekstrak ${localBankPreview.length} soal A–E dari PDF! Gunakan Cek di Google / Edit untuk memastikan kunci jawaban.`,
+      embeddedKeys > 0 && unkeyedCount === 0
+        ? `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E (${embeddedKeys} kunci otomatis cocok dari PDF).`
+        : embeddedKeys > 0
+          ? `Berhasil mengekstrak ${resolvedQuestions.length} soal (${embeddedKeys} kunci otomatis dari PDF, ${unkeyedCount} perlu dicek dan tidak akan dinilai salah).`
+          : `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E dari PDF! Kunci belum ditemukan di PDF sehingga jawabanmu tidak akan dinilai salah — gunakan "Jadikan Jawaban Ini Kunci", Cek di Google, atau Edit.`,
     );
+  };
+
+  const handleSetQuestionKey = (questionId: string, optionId: string) => {
+    if (!activeQuiz || activeQuiz.id === 'mistake_drill_temp') return;
+    const targetOpt = runQuestions.find((item) => item.id === questionId)?.options.find((o) => o.id === optionId);
+    const updateOne = (item: StudyQuestion): StudyQuestion => {
+      if (item.id !== questionId) return item;
+      const keepExplanation =
+        item.explanation && !item.explanation.startsWith('Belum ada kunci terdeteksi');
+      return {
+        ...item,
+        correctOptionId: optionId,
+        verifyBadge: 'manual',
+        conflictNote: undefined,
+        explanation: keepExplanation
+          ? item.explanation
+          : `Kunci ditetapkan manual${targetOpt ? `: ${targetOpt.text}` : ''}.`,
+      };
+    };
+    const updatedQuiz: StudyQuiz = {
+      ...activeQuiz,
+      questions: activeQuiz.questions.map(updateOne),
+      updatedAtMs: Date.now(),
+    };
+    const nextRun = runQuestions.map(updateOne);
+    onUpsertQuiz(updatedQuiz);
+    setActiveQuiz(updatedQuiz);
+    setRunQuestions(nextRun);
+    if (subView === 'result') {
+      setResultData(gradeQuizAttempt(nextRun, answers));
+    }
+    onNotify('Kunci jawaban disimpan! Soal ini sekarang dinilai otomatis.');
   };
 
   const handleAddManualQuestion = (e: React.FormEvent) => {
@@ -1048,38 +1109,41 @@ export const StudyQuizPanel: React.FC<Props> = ({
 
             {/* Clickable A / B / C / D / E Options */}
             <div className="space-y-2">
-              {q.options.map((opt, idx) => {
-                const chosen = selectedId === opt.id;
-                const isCorrect = opt.id === q.correctOptionId;
-                const letter = getOptionLetter(idx);
-                let cls = 'border-(--bx-border) hover:border-(--bx-accent)/50';
-                let badgeCls = 'bg-(--bx-surface-2) text-(--bx-text)';
-                if (isPractice && selectedId) {
-                  if (isCorrect) {
-                    cls = 'border-emerald-500 bg-emerald-500/12';
-                    badgeCls = 'bg-emerald-600 text-white';
+              {(() => {
+                const hasKey = Boolean(q.correctOptionId) && q.options.some((o) => o.id === q.correctOptionId);
+                return q.options.map((opt, idx) => {
+                  const chosen = selectedId === opt.id;
+                  const isCorrect = hasKey && opt.id === q.correctOptionId;
+                  const letter = getOptionLetter(idx);
+                  let cls = 'border-(--bx-border) hover:border-(--bx-accent)/50';
+                  let badgeCls = 'bg-(--bx-surface-2) text-(--bx-text)';
+                  if (isPractice && selectedId && hasKey) {
+                    if (isCorrect) {
+                      cls = 'border-emerald-500 bg-emerald-500/12';
+                      badgeCls = 'bg-emerald-600 text-white';
+                    } else if (chosen) {
+                      cls = 'border-rose-500 bg-rose-500/12';
+                      badgeCls = 'bg-rose-600 text-white';
+                    }
                   } else if (chosen) {
-                    cls = 'border-rose-500 bg-rose-500/12';
-                    badgeCls = 'bg-rose-600 text-white';
+                    cls = 'border-(--bx-accent) bg-(--bx-accent)/12';
+                    badgeCls = 'bg-(--bx-accent) text-white';
                   }
-                } else if (chosen) {
-                  cls = 'border-(--bx-accent) bg-(--bx-accent)/12';
-                  badgeCls = 'bg-(--bx-accent) text-white';
-                }
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setAnswers((a) => ({...a, [q.id]: opt.id}))}
-                    className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${cls}`}
-                  >
-                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${badgeCls}`}>
-                      {letter}
-                    </span>
-                    <span className="text-sm font-medium">{opt.text}</span>
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAnswers((a) => ({...a, [q.id]: opt.id}))}
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${cls}`}
+                    >
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${badgeCls}`}>
+                        {letter}
+                      </span>
+                      <span className="text-sm font-medium">{opt.text}</span>
+                    </button>
+                  );
+                });
+              })()}
             </div>
 
             <p className="text-[10px] text-(--bx-muted)">
@@ -1087,29 +1151,49 @@ export const StudyQuizPanel: React.FC<Props> = ({
             </p>
 
             {/* Instant key & explanation in Practice mode */}
-            {isPractice && selectedId && (
-              <div className="rounded-2xl border border-(--bx-border) bg-(--bx-surface-2)/70 p-4 space-y-2 text-xs">
-                <p className="font-extrabold">
-                  {selectedId === q.correctOptionId ? 'Jawaban Benar!' : 'Kurang Tepat — Cek Pembahasan'}
-                </p>
-                {q.explanation && <p className="leading-relaxed text-(--bx-muted)">{q.explanation}</p>}
-                {q.citations.length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {q.citations.map((c, ci) => (
-                      <a
-                        key={ci}
-                        href={c.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-(--bx-accent) font-bold hover:underline"
-                      >
-                        <ExternalLink className="h-3 w-3" /> {c.title}
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            {isPractice && selectedId && (() => {
+              const hasKey = Boolean(q.correctOptionId) && q.options.some((o) => o.id === q.correctOptionId);
+              return (
+                <div className="rounded-2xl border border-(--bx-border) bg-(--bx-surface-2)/70 p-4 space-y-2 text-xs">
+                  {hasKey ? (
+                    <p className="font-extrabold">
+                      {selectedId === q.correctOptionId ? 'Jawaban Benar!' : 'Kurang Tepat — Cek Pembahasan'}
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-extrabold text-(--bx-accent)">
+                        Pilihan Tersimpan — Belum Ada Kunci Terverifikasi
+                      </p>
+                      {activeQuiz.id !== 'mistake_drill_temp' && (
+                        <button
+                          type="button"
+                          onClick={() => handleSetQuestionKey(q.id, selectedId)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Jadikan Jawaban Ini Kunci
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {q.explanation && <p className="leading-relaxed text-(--bx-muted)">{q.explanation}</p>}
+                  {q.citations.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {q.citations.map((c, ci) => (
+                        <a
+                          key={ci}
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-(--bx-accent) font-bold hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" /> {c.title}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1187,16 +1271,25 @@ export const StudyQuizPanel: React.FC<Props> = ({
 
   // ---------- RESULT WITH FULL ANALYSIS & EXPLANATIONS ----------
   if (subView === 'result' && resultData && activeQuiz) {
-    const passed = resultData.scorePercent >= (subject.targetPassingScore ?? 75);
+    const hasKeyForQ = (item: StudyQuestion) =>
+      Boolean(item.correctOptionId) && item.options.some((o) => o.id === item.correctOptionId);
+    const unkeyedCount = resultData.unkeyedCount;
+    const allUnkeyed = resultData.totalCount === 0 && unkeyedCount > 0;
+    const passed = !allUnkeyed && resultData.scorePercent >= (subject.targetPassingScore ?? 75);
     const unansweredCount = runQuestions.filter((q) => !answers[q.id]).length;
-    const wrongCount = resultData.totalCount - resultData.correctCount - unansweredCount;
+    const keyedUnansweredCount = runQuestions.filter((q) => hasKeyForQ(q) && !answers[q.id]).length;
+    const wrongCount = Math.max(0, resultData.totalCount - resultData.correctCount - keyedUnansweredCount);
     const avgSecPerQ = runQuestions.length > 0 ? Math.round(runDurationSec / runQuestions.length) : 0;
 
     const filteredReview = runQuestions
-      .map((q, idx) => ({q, idx, selectedId: answers[q.id] || '', isCorrect: answers[q.id] === q.correctOptionId}))
+      .map((q, idx) => {
+        const hasKey = hasKeyForQ(q);
+        const selectedId = answers[q.id] || '';
+        return {q, idx, hasKey, selectedId, isCorrect: hasKey && selectedId === q.correctOptionId};
+      })
       .filter((item) => {
-        if (resultFilter === 'wrong') return !item.isCorrect;
-        if (resultFilter === 'correct') return item.isCorrect;
+        if (resultFilter === 'wrong') return item.hasKey && !item.isCorrect;
+        if (resultFilter === 'correct') return item.hasKey && item.isCorrect;
         return true;
       });
 
@@ -1205,22 +1298,34 @@ export const StudyQuizPanel: React.FC<Props> = ({
         {/* Score Summary */}
         <div className="bindexel-card rounded-3xl p-6 space-y-5">
           <div className="text-center">
-            <CheckCircle2 className={`mx-auto h-10 w-10 ${passed ? 'text-emerald-500' : 'text-amber-500'}`} />
-            <h3 className="mt-2 text-3xl font-extrabold">{resultData.scorePercent}%</h3>
+            {allUnkeyed ? (
+              <AlertTriangle className="mx-auto h-10 w-10 text-amber-500" />
+            ) : (
+              <CheckCircle2 className={`mx-auto h-10 w-10 ${passed ? 'text-emerald-500' : 'text-amber-500'}`} />
+            )}
+            <h3 className="mt-2 text-3xl font-extrabold">{allUnkeyed ? 'Perlu Kunci' : `${resultData.scorePercent}%`}</h3>
             <p className="text-sm font-semibold text-(--bx-muted)">
-              {activeQuiz.title} · Target lulus {subject.targetPassingScore ?? 75}%
+              {allUnkeyed
+                ? `${activeQuiz.title} · ${unkeyedCount} soal belum memiliki kunci terverifikasi`
+                : `${activeQuiz.title} · Target lulus ${subject.targetPassingScore ?? 75}%${unkeyedCount > 0 ? ` · ${unkeyedCount} soal tanpa kunci dilewati` : ''}`}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-center">
+          <div className={`grid grid-cols-2 gap-2.5 text-center ${unkeyedCount > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
             <div className="rounded-2xl bg-emerald-500/10 p-3">
               <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Benar</p>
               <p className="text-xl font-extrabold text-emerald-600">{resultData.correctCount}</p>
             </div>
             <div className="rounded-2xl bg-rose-500/10 p-3">
               <p className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300">Salah</p>
-              <p className="text-xl font-extrabold text-rose-600">{Math.max(0, wrongCount)}</p>
+              <p className="text-xl font-extrabold text-rose-600">{wrongCount}</p>
             </div>
+            {unkeyedCount > 0 && (
+              <div className="rounded-2xl bg-amber-500/15 p-3">
+                <p className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-200">Belum Ada Kunci</p>
+                <p className="text-xl font-extrabold text-amber-600">{unkeyedCount}</p>
+              </div>
+            )}
             <div className="rounded-2xl bg-(--bx-surface-2) p-3">
               <p className="text-[10px] font-bold uppercase text-(--bx-muted)">Kosong</p>
               <p className="text-xl font-extrabold">{unansweredCount}</p>
@@ -1314,7 +1419,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
               {(
                 [
                   ['all', `Semua (${runQuestions.length})`],
-                  ['wrong', `Salah/Kosong (${runQuestions.length - resultData.correctCount})`],
+                  ['wrong', `Salah/Kosong (${Math.max(0, resultData.totalCount - resultData.correctCount)})`],
                   ['correct', `Benar (${resultData.correctCount})`],
                 ] as const
               ).map(([fid, lbl]) => (
@@ -1333,8 +1438,8 @@ export const StudyQuizPanel: React.FC<Props> = ({
           </div>
 
           <div className="space-y-4">
-            {filteredReview.map(({q, idx, selectedId, isCorrect}) => {
-              const correctOptIdx = q.options.findIndex((o) => o.id === q.correctOptionId);
+            {filteredReview.map(({q, idx, hasKey, selectedId, isCorrect}) => {
+              const correctOptIdx = hasKey ? q.options.findIndex((o) => o.id === q.correctOptionId) : -1;
               const selectedOptIdx = q.options.findIndex((o) => o.id === selectedId);
               return (
                 <div key={q.id} className="rounded-2xl border border-(--bx-border) bg-(--bx-surface-2)/40 p-4 space-y-3">
@@ -1342,13 +1447,21 @@ export const StudyQuizPanel: React.FC<Props> = ({
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
                       <span
                         className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 ${
-                          isCorrect
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          !hasKey
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                            : isCorrect
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                         }`}
                       >
-                        {isCorrect ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
-                        {isCorrect ? 'Benar' : selectedId ? 'Salah' : 'Belum Dijawab'}
+                        {!hasKey ? (
+                          <AlertTriangle className="h-3 w-3" />
+                        ) : isCorrect ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <XCircle className="h-3 w-3" />
+                        )}
+                        {!hasKey ? 'Belum Ada Kunci' : isCorrect ? 'Benar' : selectedId ? 'Salah' : 'Belum Dijawab'}
                       </span>
                       <span className="rounded-lg bg-(--bx-surface) px-2 py-0.5">{q.topic}</span>
                       {q.pdfPageRef && <span className="text-(--bx-muted)">{q.pdfPageRef}</span>}
@@ -1356,7 +1469,16 @@ export const StudyQuizPanel: React.FC<Props> = ({
                         {VERIFY_BADGE_META[q.verifyBadge].label}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!hasKey && selectedId && activeQuiz.id !== 'mistake_drill_temp' && (
+                        <button
+                          type="button"
+                          onClick={() => handleSetQuestionKey(q.id, selectedId)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3 w-3" /> Jadikan Kunci
+                        </button>
+                      )}
                       <a
                         href={`https://www.google.com/search?q=${encodeURIComponent(q.prompt.slice(0, 120))}`}
                         target="_blank"
@@ -1383,19 +1505,24 @@ export const StudyQuizPanel: React.FC<Props> = ({
 
                   <div className="space-y-1.5">
                     {q.options.map((opt, oi) => {
-                      const isKey = opt.id === q.correctOptionId;
+                      const isKey = hasKey && opt.id === q.correctOptionId;
                       const isPick = opt.id === selectedId;
-                      const cls = isKey
-                        ? 'border-emerald-500 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
-                        : isPick
-                          ? 'border-rose-500 bg-rose-500/12 text-rose-900 dark:text-rose-100'
-                          : 'border-(--bx-border) bg-(--bx-surface)/60 text-(--bx-muted)';
+                      const cls = !hasKey
+                        ? isPick
+                          ? 'border-(--bx-accent) bg-(--bx-accent)/12 text-(--bx-text)'
+                          : 'border-(--bx-border) bg-(--bx-surface)/60 text-(--bx-muted)'
+                        : isKey
+                          ? 'border-emerald-500 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
+                          : isPick
+                            ? 'border-rose-500 bg-rose-500/12 text-rose-900 dark:text-rose-100'
+                            : 'border-(--bx-border) bg-(--bx-surface)/60 text-(--bx-muted)';
                       return (
                         <div key={opt.id} className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs ${cls}`}>
                           <span className="font-extrabold">{getOptionLetter(oi)}.</span>
                           <span className="flex-1 font-medium">{opt.text}</span>
                           {isKey && <span className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">Kunci</span>}
-                          {isPick && !isKey && <span className="text-[10px] font-extrabold uppercase text-rose-700 dark:text-rose-300">Pilihanmu</span>}
+                          {!hasKey && isPick && <span className="text-[10px] font-extrabold uppercase text-(--bx-accent)">Pilihanmu</span>}
+                          {hasKey && isPick && !isKey && <span className="text-[10px] font-extrabold uppercase text-rose-700 dark:text-rose-300">Pilihanmu</span>}
                         </div>
                       );
                     })}
@@ -1404,14 +1531,15 @@ export const StudyQuizPanel: React.FC<Props> = ({
                   {q.conflictNote && (
                     <div className="flex items-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
                       <AlertTriangle className="h-4 w-4 shrink-0" />
-                      <span>Perlu Cek: Berbeda dengan sumber Google — {q.conflictNote}</span>
+                      <span>Perlu Cek: {q.conflictNote}</span>
                     </div>
                   )}
 
                   <div className="rounded-xl bg-(--bx-surface) p-3 text-xs space-y-1.5">
                     <p className="font-bold">
-                      Ringkasan: Jawaban benar {correctOptIdx >= 0 ? getOptionLetter(correctOptIdx) : '-'}
-                      {selectedId ? ` · Jawabanmu ${selectedOptIdx >= 0 ? getOptionLetter(selectedOptIdx) : '-'}` : ' · Tidak dijawab'}
+                      {!hasKey
+                        ? `Ringkasan: Belum ada kunci terverifikasi · ${selectedId ? `Jawabanmu ${selectedOptIdx >= 0 ? getOptionLetter(selectedOptIdx) : '-'}` : 'Tidak dijawab'} (tidak dinilai salah)`
+                        : `Ringkasan: Jawaban benar ${correctOptIdx >= 0 ? getOptionLetter(correctOptIdx) : '-'}${selectedId ? ` · Jawabanmu ${selectedOptIdx >= 0 ? getOptionLetter(selectedOptIdx) : '-'}` : ' · Tidak dijawab'}`}
                     </p>
                     <p className="leading-relaxed text-(--bx-muted)">
                       {q.explanation || 'Belum ada pembahasan tersimpan untuk soal ini. Klik "Edit" untuk menambahkan pembahasan.'}
@@ -1966,7 +2094,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
                     {localBankPreview.length > 0 && (
                       <button
                         type="button"
-                        onClick={handleExtractLocalBankQuestions}
+                        onClick={() => void handleExtractLocalBankQuestions()}
                         className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                       >
                         <Sparkles className="h-3.5 w-3.5" /> Ekstrak {localBankPreview.length} Soal A–E dari PDF (Lokal)
