@@ -321,3 +321,94 @@ export function parseBankQuestionsFromText(
   return results;
 }
 
+/** Resolve full API endpoint URL cleanly whether VITE_QUIZ_API_URL is empty, base URL, or full generate-quiz URL. */
+export function resolveQuizApiEndpoint(
+  routePath: '/api/generate-quiz' | '/api/verify-quiz',
+  configuredGenerateUrl?: string,
+): string {
+  const raw = (configuredGenerateUrl || '').trim();
+  if (!raw) return routePath;
+  const cleaned = raw.replace(/\/+$/, '');
+  if (cleaned.endsWith('/api/generate-quiz')) {
+    return routePath === '/api/generate-quiz'
+      ? cleaned
+      : `${cleaned.slice(0, -'/api/generate-quiz'.length)}${routePath}`;
+  }
+  if (cleaned.endsWith('/api/verify-quiz')) {
+    return routePath === '/api/verify-quiz'
+      ? cleaned
+      : `${cleaned.slice(0, -'/api/verify-quiz'.length)}${routePath}`;
+  }
+  return `${cleaned}${routePath}`;
+}
+
+/** Split an array into sequential chunks of at most `chunkSize` items. */
+export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+export interface VerifiedQuizKeyResult {
+  id: string;
+  correctOptionId: string;
+  confidence?: 'tinggi' | 'sedang' | 'rendah';
+  verifyBadge: 'didukung_google' | 'perlu_dicek';
+  explanation?: string;
+  conflictNote?: string;
+  citations?: Array<{title: string; url: string}>;
+}
+
+/** Merge verified Google Search keys into questions strictly validating option IDs. */
+export function mergeVerifiedKeysIntoQuiz<
+  T extends {
+    id: string;
+    options: Array<{id: string; text: string}>;
+    correctOptionId: string;
+    explanation: string;
+    verifyBadge: 'cocok_pdf' | 'didukung_google' | 'perlu_dicek' | 'manual';
+    conflictNote?: string;
+    citations: Array<{title: string; url: string}>;
+  },
+>(
+  questions: T[],
+  results: VerifiedQuizKeyResult[],
+): {questions: T[]; updatedCount: number; correctedCount: number; skippedCount: number} {
+  const resultMap = new Map(results.map((r) => [r.id, r]));
+  let updatedCount = 0;
+  let correctedCount = 0;
+  let skippedCount = 0;
+
+  const nextQuestions = questions.map((q) => {
+    const verified = resultMap.get(q.id);
+    if (!verified) return q;
+    const isValidOpt = q.options.some((o) => o.id === verified.correctOptionId);
+    if (!isValidOpt) {
+      skippedCount += 1;
+      return q;
+    }
+    const hadPreviousKey = Boolean(q.correctOptionId) && q.options.some((o) => o.id === q.correctOptionId);
+    if (hadPreviousKey && q.correctOptionId !== verified.correctOptionId) {
+      correctedCount += 1;
+    }
+    updatedCount += 1;
+    const safeCitations = (verified.citations || []).filter(
+      (c) => c && typeof c.url === 'string' && /^https?:\/\//i.test(c.url),
+    );
+    return {
+      ...q,
+      correctOptionId: verified.correctOptionId,
+      verifyBadge: verified.verifyBadge,
+      explanation: verified.explanation?.trim() || q.explanation,
+      conflictNote: verified.conflictNote?.trim() || undefined,
+      citations: safeCitations.length > 0 ? safeCitations.slice(0, 4) : q.citations,
+    };
+  });
+
+  return {questions: nextQuestions, updatedCount, correctedCount, skippedCount};
+}
+
+

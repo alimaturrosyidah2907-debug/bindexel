@@ -47,15 +47,19 @@ import {checkStudyFeature} from '../../utils/featureGate';
 import {
   applyAnswerKeysToQuestions,
   buildFallbackExtractionPrompt,
+  chunkArray,
   clampPageRange,
   formatPageRangeLabel,
   getOptionLetter,
   MAX_PDF_PAGES_PER_BATCH,
   MAX_QUIZ_QUESTIONS,
+  mergeVerifiedKeysIntoQuiz,
   MIN_QUIZ_QUESTIONS,
   parseAnswerKeyMapFromText,
   parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
+  resolveQuizApiEndpoint,
+  type VerifiedQuizKeyResult,
 } from '../../utils/quizHelpers';
 import {extractTextFromPdfFile, inspectPdfFile, scanPdfForAnswerKeys} from '../../utils/pdfExtractor';
 import {
@@ -188,6 +192,9 @@ export const StudyQuizPanel: React.FC<Props> = ({
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState('');
   const [backendFallback, setBackendFallback] = useState(false);
+  const [verifyingQuizId, setVerifyingQuizId] = useState<string | null>(null);
+  const [verifyingQuestionId, setVerifyingQuestionId] = useState<string | null>(null);
+  const [verifyProgressLabel, setVerifyProgressLabel] = useState('');
 
   const aiGate = checkStudyFeature('ai_pdf_generator', profile);
 
@@ -480,7 +487,7 @@ export const StudyQuizPanel: React.FC<Props> = ({
     setGenLoading(true);
     try {
       const env = (import.meta as unknown as {env?: {VITE_QUIZ_API_URL?: string}}).env;
-      const endpoint = (env?.VITE_QUIZ_API_URL || '').trim() || '/api/generate-quiz';
+      const endpoint = resolveQuizApiEndpoint('/api/generate-quiz', env?.VITE_QUIZ_API_URL);
       const token = await auth.currentUser?.getIdToken().catch(() => '');
       const resp = await fetch(endpoint, {
         method: 'POST',
@@ -668,8 +675,126 @@ export const StudyQuizPanel: React.FC<Props> = ({
         ? `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E (${embeddedKeys} kunci otomatis cocok dari PDF).`
         : embeddedKeys > 0
           ? `Berhasil mengekstrak ${resolvedQuestions.length} soal (${embeddedKeys} kunci otomatis dari PDF, ${unkeyedCount} perlu dicek dan tidak akan dinilai salah).`
-          : `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E dari PDF! Kunci belum ditemukan di PDF sehingga jawabanmu tidak akan dinilai salah — gunakan "Jadikan Jawaban Ini Kunci", Cek di Google, atau Edit.`,
+          : `Berhasil mengekstrak ${resolvedQuestions.length} soal A–E dari PDF! Kunci belum ditemukan di PDF sehingga tidak akan dinilai salah.`,
     );
+    // Auto-verify extracted keys via Google Search when user is signed in and backend is live
+    if (auth.currentUser && createdQuiz.questions.length > 0) {
+      void verifyQuestionsWithGoogle(createdQuiz, undefined, {silentIfOffline: true});
+    }
+  };
+
+  const verifyQuestionsWithGoogle = async (
+    targetQuiz: StudyQuiz,
+    subset?: StudyQuestion[],
+    opts?: {silentIfOffline?: boolean},
+  ) => {
+    const scope = (subset && subset.length > 0 ? subset : targetQuiz.questions).filter(
+      (q) => q.kind !== 'checklist' && q.options.length >= 2,
+    );
+    if (scope.length === 0) {
+      if (!opts?.silentIfOffline) onNotify('Tidak ada soal pilihan ganda untuk diverifikasi.');
+      return;
+    }
+    const token = await auth.currentUser?.getIdToken().catch(() => '');
+    if (!token) {
+      if (!opts?.silentIfOffline) {
+        onNotify('Masuk dengan akun Google terlebih dahulu untuk memverifikasi kunci otomatis.');
+      }
+      return;
+    }
+
+    const env = (import.meta as unknown as {env?: {VITE_QUIZ_API_URL?: string}}).env;
+    const endpoint = resolveQuizApiEndpoint('/api/verify-quiz', env?.VITE_QUIZ_API_URL);
+    const isSingle = Boolean(subset && subset.length === 1);
+    const chunks = chunkArray(scope, 10);
+
+    if (isSingle) setVerifyingQuestionId(scope[0].id);
+    else setVerifyingQuizId(targetQuiz.id);
+
+    try {
+      const allResults: VerifiedQuizKeyResult[] = [];
+      for (let i = 0; i < chunks.length; i++) {
+        setVerifyProgressLabel(
+          chunks.length > 1
+            ? `Memverifikasi Google (${i + 1}/${chunks.length})...`
+            : 'Memverifikasi via Google...',
+        );
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            subjectName: subject?.name || targetQuiz.title,
+            questions: chunks[i].map((q) => ({
+              id: q.id,
+              prompt: q.prompt,
+              topic: q.topic,
+              options: q.options,
+              currentCorrectOptionId: q.correctOptionId,
+            })),
+          }),
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          if (opts?.silentIfOffline) return;
+          throw new Error(
+            'Server verifikasi Google (/api/verify-quiz) belum aktif di alamat ini. Buka aplikasi dari versi server atau atur VITE_QUIZ_API_URL.',
+          );
+        }
+        const data = (await resp.json()) as {error?: string; results?: VerifiedQuizKeyResult[]};
+        if (!resp.ok) {
+          if (opts?.silentIfOffline && resp.status === 503) return;
+          throw new Error(data.error || 'Gagal memverifikasi kunci melalui Google Search.');
+        }
+        if (Array.isArray(data.results)) {
+          allResults.push(...data.results);
+        }
+      }
+
+      if (allResults.length === 0) {
+        if (!opts?.silentIfOffline) {
+          onNotify('Google Search tidak mengembalikan hasil verifikasi yang cocok.');
+        }
+        return;
+      }
+
+      const mergedQuiz = mergeVerifiedKeysIntoQuiz(targetQuiz.questions, allResults);
+      const updatedQuiz: StudyQuiz = {
+        ...targetQuiz,
+        questions: mergedQuiz.questions,
+        updatedAtMs: Date.now(),
+      };
+      onUpsertQuiz(updatedQuiz);
+
+      if (activeQuiz?.id === targetQuiz.id) {
+        setActiveQuiz(updatedQuiz);
+        const mergedRun = mergeVerifiedKeysIntoQuiz(runQuestions, allResults);
+        setRunQuestions(mergedRun.questions);
+        if (subView === 'result') {
+          setResultData(gradeQuizAttempt(mergedRun.questions, answers));
+        }
+      }
+
+      onNotify(
+        mergedQuiz.correctedCount > 0
+          ? `Terverifikasi Google! ${mergedQuiz.updatedCount} kunci dicek (${mergedQuiz.correctedCount} dikoreksi otomatis sesuai referensi Google).`
+          : `Terverifikasi Google! ${mergedQuiz.updatedCount} kunci jawaban & pembahasan diperbarui.`,
+      );
+    } catch (err) {
+      if (!opts?.silentIfOffline) {
+        onNotify(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memverifikasi kunci via Google. Pastikan koneksi dan server aktif.',
+        );
+      }
+    } finally {
+      setVerifyingQuizId(null);
+      setVerifyingQuestionId(null);
+      setVerifyProgressLabel('');
+    }
   };
 
   const handleSetQuestionKey = (questionId: string, optionId: string) => {
@@ -1075,6 +1200,18 @@ export const StudyQuizPanel: React.FC<Props> = ({
                 >
                   <Volume2 className="h-3.5 w-3.5" />
                 </button>
+                {activeQuiz.id !== 'mistake_drill_temp' && (
+                  <button
+                    type="button"
+                    disabled={verifyingQuestionId === q.id || verifyingQuizId === activeQuiz.id}
+                    onClick={() => void verifyQuestionsWithGoogle(activeQuiz, [q])}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                    title="Verifikasi kunci soal ini dari Google Search"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {verifyingQuestionId === q.id ? 'Mengecek...' : 'Verifikasi Google'}
+                  </button>
+                )}
                 <a
                   href={`https://www.google.com/search?q=${encodeURIComponent(q.prompt.slice(0, 120))}`}
                   target="_blank"
@@ -1364,6 +1501,19 @@ export const StudyQuizPanel: React.FC<Props> = ({
 
           {/* Action Buttons */}
           <div className="flex flex-wrap justify-center gap-2 no-print">
+            {activeQuiz.id !== 'mistake_drill_temp' && (
+              <button
+                type="button"
+                disabled={verifyingQuizId === activeQuiz.id}
+                onClick={() => void verifyQuestionsWithGoogle(activeQuiz)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {verifyingQuizId === activeQuiz.id
+                  ? verifyProgressLabel || 'Memverifikasi...'
+                  : 'Verifikasi Semua via Google'}
+              </button>
+            )}
             {resultData.wrongQuestions.length > 0 && (
               <button
                 type="button"
@@ -1477,6 +1627,17 @@ export const StudyQuizPanel: React.FC<Props> = ({
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
                         >
                           <CheckCircle2 className="h-3 w-3" /> Jadikan Kunci
+                        </button>
+                      )}
+                      {activeQuiz.id !== 'mistake_drill_temp' && (
+                        <button
+                          type="button"
+                          disabled={verifyingQuestionId === q.id || verifyingQuizId === activeQuiz.id}
+                          onClick={() => void verifyQuestionsWithGoogle(activeQuiz, [q])}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {verifyingQuestionId === q.id ? 'Mengecek...' : 'Verifikasi Google'}
                         </button>
                       )}
                       <a
@@ -1694,16 +1855,35 @@ export const StudyQuizPanel: React.FC<Props> = ({
               </button>
             </div>
           ) : (
-            visibleQuizzes.map((qz) => (
+            visibleQuizzes.map((qz) => {
+              const verifiedCount = qz.questions.filter((item) => item.verifyBadge === 'didukung_google').length;
+              const unkeyedTotal = qz.questions.filter(
+                (item) => item.kind !== 'checklist' && (!item.correctOptionId || !item.options.some((o) => o.id === item.correctOptionId)),
+              ).length;
+              return (
               <div key={qz.id} className="bindexel-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4">
                 <div>
                   <h4 className="text-sm font-extrabold">{qz.title}</h4>
                   <p className="text-[11px] font-semibold text-(--bx-muted)">
                     {qz.questions.length} soal · Tingkat {qz.difficulty}
                     {qz.sourceDocTitle ? ` · ${qz.sourceDocTitle}` : ''}
+                    {verifiedCount > 0 ? ` · ${verifiedCount} terverifikasi Google` : ''}
+                    {unkeyedTotal > 0 ? ` · ${unkeyedTotal} belum berkunci` : ''}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={verifyingQuizId === qz.id}
+                    onClick={() => void verifyQuestionsWithGoogle(qz)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                    title="Cocokkan & koreksi seluruh kunci jawaban sesuai referensi Google Search"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {verifyingQuizId === qz.id
+                      ? verifyProgressLabel || 'Memverifikasi...'
+                      : 'Verifikasi Google'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => startQuizRun(qz, 'practice')}
@@ -1739,7 +1919,8 @@ export const StudyQuizPanel: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
           {totalBankPages > 1 && (
             <div className="flex justify-center gap-2 pt-2">

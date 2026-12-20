@@ -222,7 +222,7 @@ export async function handleGenerateQuiz(
       `Aturan wajib:`,
       `1. Kunci jawaban WAJIB terikat pada "correctOptionId" (id opsi, misal "opt_3"), BUKAN huruf A/B/C/D/E.`,
       `2. Setiap soal pilihan ganda WAJIB memiliki 5 opsi yang jelas & masuk akal (A–E).`,
-      `3. Jika PDF Bank Soal memiliki kunci bawaan namun bertentangan dengan hasil pencarian Google, prioritaskan kunci bawaan PDF, tandai verifyBadge: "perlu_dicek", dan jelaskan perbedaannya pada "conflictNote".`,
+      `3. Kunci jawaban ("correctOptionId") WAJIB benar sesuai referensi resmi hasil pencarian Google. Jika kunci bawaan PDF Bank Soal bertentangan dengan hasil Google, gunakan jawaban yang benar sesuai Google, tandai verifyBadge: "didukung_google" (atau "perlu_dicek" jika referensi masih ambigu), dan catat perbedaannya di "conflictNote".`,
       `4. Gunakan label verifyBadge hanya salah satu: "cocok_pdf", "didukung_google", atau "perlu_dicek".`,
       `5. Cantumkan "pdfPageRef" (misal "Hal. 3") berdasarkan penanda [Halaman X] pada teks bila ada.`,
       `6. Berikan "explanation" berbahasa Indonesia yang jelas, ringkas, dan menjelaskan mengapa opsi benar tepat.`,

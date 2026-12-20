@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {createServer as createViteServer} from 'vite';
 import {handleGenerateQuiz} from './api/generate-quiz';
+import {handleVerifyQuiz} from './api/verify-quiz';
 
 dotenv.config();
 
@@ -29,6 +30,37 @@ async function startServer() {
 
   app.all('/api/generate-quiz', async (req, res) => {
     await handleGenerateQuiz(
+      {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+      },
+      {
+        status: (code: number) => {
+          res.status(code);
+          return {
+            status: (c: number) => {
+              res.status(c);
+              return res as unknown as {
+                status: (x: number) => never;
+                json: (p: unknown) => unknown;
+              };
+            },
+            json: (payload: unknown) => res.json(payload),
+            setHeader: (n: string, v: string) => res.setHeader(n, v),
+            end: () => res.end(),
+          };
+        },
+        json: (payload: unknown) => res.json(payload),
+        setHeader: (name: string, value: string) => res.setHeader(name, value),
+        end: () => res.end(),
+      },
+      fallbackFirebaseApiKey,
+    );
+  });
+
+  app.all('/api/verify-quiz', async (req, res) => {
+    await handleVerifyQuiz(
       {
         method: req.method,
         headers: req.headers,

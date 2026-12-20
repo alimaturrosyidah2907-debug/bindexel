@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   applyAnswerKeysToQuestions,
   buildFallbackExtractionPrompt,
+  chunkArray,
   clampPageRange,
   formatPageRangeLabel,
   getOptionLetter,
   MAX_PDF_PAGES_PER_BATCH,
+  mergeVerifiedKeysIntoQuiz,
   parseAnswerKeyMapFromText,
   parseBankQuestionsFromText,
   QUIZ_COUNT_PRESETS,
+  resolveQuizApiEndpoint,
 } from './quizHelpers';
 import {parseImportedQuizJson, shuffleQuizQuestions, gradeQuizAttempt} from './studyLogic';
 
@@ -177,5 +180,87 @@ test('parseAnswerKeyMapFromText and applyAnswerKeysToQuestions attach real PDF k
   assert.equal(matched[0].verifyBadge, 'cocok_pdf');
   assert.equal(matched[0].correctOptionId, matched[0].options[3].id);
   assert.equal(matched[0].conflictNote, undefined);
+});
+
+test('resolveQuizApiEndpoint derives generate-quiz and verify-quiz cleanly', () => {
+  assert.equal(resolveQuizApiEndpoint('/api/verify-quiz', ''), '/api/verify-quiz');
+  assert.equal(
+    resolveQuizApiEndpoint('/api/verify-quiz', 'https://my-api.example.com/api/generate-quiz'),
+    'https://my-api.example.com/api/verify-quiz',
+  );
+  assert.equal(
+    resolveQuizApiEndpoint('/api/verify-quiz', 'https://my-api.example.com/'),
+    'https://my-api.example.com/api/verify-quiz',
+  );
+  assert.equal(
+    resolveQuizApiEndpoint('/api/generate-quiz', 'https://my-api.example.com'),
+    'https://my-api.example.com/api/generate-quiz',
+  );
+});
+
+test('chunkArray splits arrays into bounded batches', () => {
+  assert.deepEqual(chunkArray([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(chunkArray([], 10), []);
+});
+
+test('mergeVerifiedKeysIntoQuiz corrects keys, rejects invalid option IDs, and filters citations', () => {
+  const qs: Array<{
+    id: string;
+    options: Array<{id: string; text: string}>;
+    correctOptionId: string;
+    explanation: string;
+    verifyBadge: 'cocok_pdf' | 'didukung_google' | 'perlu_dicek' | 'manual';
+    conflictNote?: string;
+    citations: Array<{title: string; url: string}>;
+  }> = [
+    {
+      id: 'q1',
+      options: [
+        {id: 'opt_a', text: 'Lingkungan hidup'},
+        {id: 'opt_d', text: 'Ketuhanan'},
+      ],
+      correctOptionId: 'opt_d',
+      explanation: 'Kunci lama.',
+      verifyBadge: 'manual',
+      citations: [],
+    },
+    {
+      id: 'q2',
+      options: [{id: 'opt_1', text: 'A'}, {id: 'opt_2', text: 'B'}],
+      correctOptionId: '',
+      explanation: '',
+      verifyBadge: 'perlu_dicek',
+      conflictNote: 'Belum ada kunci.',
+      citations: [],
+    },
+  ];
+
+  const merged = mergeVerifiedKeysIntoQuiz(qs, [
+    {
+      id: 'q1',
+      correctOptionId: 'opt_a',
+      verifyBadge: 'didukung_google',
+      explanation: 'Sesuai UU No. 3 Tahun 2002.',
+      conflictNote: 'Dikoreksi dari Ketuhanan menjadi Lingkungan hidup.',
+      citations: [
+        {title: 'UU Pertahanan Negara', url: 'https://peraturan.bpk.go.id'},
+        {title: 'Bad', url: 'javascript:alert(1)'},
+      ],
+    },
+    {
+      id: 'q2',
+      correctOptionId: 'opt_invalid',
+      verifyBadge: 'didukung_google',
+      explanation: 'Harus diabaikan.',
+    },
+  ]);
+
+  assert.equal(merged.updatedCount, 1);
+  assert.equal(merged.correctedCount, 1);
+  assert.equal(merged.skippedCount, 1);
+  assert.equal(merged.questions[0].correctOptionId, 'opt_a');
+  assert.equal(merged.questions[0].verifyBadge, 'didukung_google');
+  assert.equal(merged.questions[0].citations.length, 1);
+  assert.equal(merged.questions[1].correctOptionId, '');
 });
 
